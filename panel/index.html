@@ -206,6 +206,7 @@
   .opt .d { color: var(--muted); font-size: 13px; }
   .delay { font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
   .d-ok { color: var(--free); } .d-mid { color: var(--paid); } .d-bad { color: var(--bad); }
+  .net { min-width: 72px; text-align: right; }
 
   /* 弹窗、提示、登录 */
   .modal-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); display: grid; place-items: center; z-index: 10; padding: 16px; }
@@ -508,22 +509,28 @@ function renderHome() {
     }).catch(() => { });
   }
 
-  // 现在怎么走：三类网站各走哪里
+  // 现在怎么走：三类网站各走哪里，右边是连通测试的结果
   const now = $(`<section class="list" aria-labelledby="now-h"><div class="li"><h2 id="now-h" class="grow">现在怎么走</h2></div></section>`);
   if (meta.clash_modes) now.firstElementChild.append(modeSwitch());
+  const testBtn = $(`<button class="btn small" title="真的去连几个网站，看每一类通不通、多快">测试连通</button>`);
+  testBtn.onclick = () => netTest(now);
+  now.firstElementChild.append(testBtn);
+  now.append($(`<div class="li net-sum" hidden><span class="hint"></span></div>`));
   const mode = (clashMode || "Rule").toLowerCase();
   if (mode !== "rule") {
     now.append($(`<div class="li"><span class="hint">${mode === "global" ? "现在是「全部走代理」：所有网站都走「国外网站」的选择，国内网站也绕出去。"
       : "现在是「全部直连」：所有网站都直接连，有 IPv6 走 IPv6，没有的走 IPv4（计费）。"}平时选「智能分流」。</span></div>`));
   }
-  const row = (what, hint, via, badge) => now.append($(`<div class="li"><div class="main"><div class="t">${what}</div><div class="d">${hint}</div></div>
-    <div class="via"><span class="arrow" aria-hidden="true">→</span><b>${esc(via)}</b>${badge}</div><a href="#/routes" class="small">修改</a></div>`));
-  row("有 IPv6 的国内网站", "B 站、淘宝、知乎等，自动识别", "直连 IPv6", `<span class="badge b-free">免费</span>`);
-  if (proxies["国内仅 v4 网站"]) row("只有 IPv4 的国内网站", "还没有 IPv6 的国内网站", dn(proxies["国内仅 v4 网站"].now), costBadge("国内仅 v4 网站"));
-  else row("只有 IPv4 的国内网站", "没有服务器时只能直接连", "直连 IPv4", `<span class="badge b-paid">计费</span>`);
-  if (proxies["国外网站"]) row("国外网站", "Google、GitHub、YouTube……", dn(proxies["国外网站"].now), costBadge("国外网站"));
-  if (tunnel && meta.entry && proxies[meta.entry]) row("免流服务器", "上面「经服务器」的都从它出去", dn(proxies[meta.entry].now), costBadge(meta.entry));
+  const row = (what, hint, via, badge, key) => now.append($(`<div class="li"><div class="main"><div class="t">${what}</div><div class="d">${hint}</div></div>
+    <div class="via"><span class="arrow" aria-hidden="true">→</span><b>${esc(via)}</b>${badge}</div><span class="net" data-net="${key}">${netHtml(key)}</span><a href="#/routes" class="small">修改</a></div>`));
+  row("有 IPv6 的国内网站", "B 站、淘宝、知乎等，自动识别", "直连 IPv6", `<span class="badge b-free">免费</span>`, "v6");
+  if (proxies["国内仅 v4 网站"]) row("只有 IPv4 的国内网站", "还没有 IPv6 的国内网站", dn(proxies["国内仅 v4 网站"].now), costBadge("国内仅 v4 网站"), "v4");
+  else row("只有 IPv4 的国内网站", "没有服务器时只能直接连", "直连 IPv4", `<span class="badge b-paid">计费</span>`, "v4");
+  if (proxies["国外网站"]) row("国外网站", "Google、GitHub、YouTube……", dn(proxies["国外网站"].now), costBadge("国外网站"), "abroad");
+  if (tunnel && meta.entry && proxies[meta.entry]) row("免流服务器", "上面「经服务器」的都从它出去", dn(proxies[meta.entry].now), costBadge(meta.entry), "server");
   m.append(now);
+  // 打开概览就测一次；半分钟内回来只显示上次的结果
+  if (Date.now() - netAt > 30000) netTest(now); else netSummary(now);
 
   const p = prof();
   const noSubs = p ? !p.subscriptions.length && !p.nodes.length : !meta.subscriptions?.length;
@@ -533,6 +540,64 @@ function renderHome() {
   }
   m.append($(`<div class="tip"><div><b>某个网站打不开、太慢，或者被当成海外用户？</b><div class="hint">把网址粘到「线路与规则」，选它走哪里，一两秒后生效。</div></div>
     <a class="btn" href="#/routes">去改</a></div>`));
+}
+
+// ---------- 连通测试 ----------
+// 从这个窗口真的去连网站：和浏览器走同一条路（TUN 或系统代理、同样的分流），每一类有一个地址通就算通。
+// no-cors 拿不到内容，只量连上并收到响应要多久（有跳转就连跳转后的）。免流服务器用 sing-box 自己测
+const NET_TESTS = {
+  v6: ["https://mirrors6.tuna.tsinghua.edu.cn/favicon.ico", "http://[2400:3200::1]/"],  // 只有 IPv6
+  v4: ["https://www.ip138.com/favicon.ico", "https://ip.3322.net/"],                    // 只有 IPv4
+  abroad: [DELAY_URL, "https://cp.cloudflare.com/generate_204"],
+};
+const NET_NAMES = { v6: "有 IPv6 的国内网站", v4: "只有 IPv4 的国内网站", abroad: "国外网站", server: "免流服务器" };
+let net = {}, netAt = 0;
+
+function netHtml(k) {
+  const d = net[k];
+  if (d === undefined) return "";
+  if (d === "…") return `<span class="delay muted">测试中</span>`;
+  if (!d) return `<span class="delay d-bad">不通</span>`;
+  return `<span class="delay ${d < 300 ? "d-ok" : d < 700 ? "d-mid" : "d-bad"}">${d} ms</span>`;
+}
+
+async function reach(url) {
+  const t0 = performance.now();
+  await fetch(url + (url.includes("?") ? "&" : "?") + "t=" + Date.now(), { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(8000) });
+  return Math.max(1, Math.round(performance.now() - t0));
+}
+
+function netSummary(box) {
+  const keys = [...box.querySelectorAll("[data-net]")].map((e) => e.dataset.net);
+  const sum = box.querySelector(".net-sum");
+  if (!keys.length || keys.some((k) => net[k] === undefined || net[k] === "…")) { sum.hidden = true; return; }
+  const bad = keys.filter((k) => !net[k]);
+  const at = new Date(netAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  sum.querySelector(".hint").textContent = !bad.length ? `${at} 测试：都能连上。`
+    : bad.length === keys.length ? `${at} 测试：全部连不上。电脑可能没联网（网线、Wi-Fi、校园网登录），或者 sing-box 出了问题：在上面点「暂停」，看普通网络通不通。`
+    : `${at} 测试：${bad.map((k) => NET_NAMES[k]).join("、")}连不上。` + (bad.includes("abroad") && !bad.includes("server") ? "去「订阅与节点」看看节点能不能用。" : bad.includes("server") ? "免流服务器可能挂了或流量用完了。" : "");
+  sum.querySelector(".hint").classList.toggle("d-bad", bad.length > 0);
+  sum.hidden = false;
+}
+
+async function netTest(box) {
+  const spans = [...box.querySelectorAll("[data-net]")];
+  const show = () => { for (const e of spans) e.innerHTML = netHtml(e.dataset.net); };
+  for (const e of spans) net[e.dataset.net] = "…";
+  netAt = Date.now();
+  show();
+  netSummary(box);
+  await Promise.all(spans.map(async (e) => {
+    const k = e.dataset.net;
+    try {
+      net[k] = k === "server"
+        ? (await api(`/proxies/${encodeURIComponent(meta.entry)}/delay?timeout=6000&url=${encodeURIComponent(DELAY_URL)}`)).delay || 0
+        : await Promise.any(NET_TESTS[k].map(reach));
+    } catch { net[k] = 0; }
+    e.innerHTML = netHtml(k);
+  }));
+  netAt = Date.now();
+  netSummary(box);
 }
 
 // ---------- 新手引导 ----------

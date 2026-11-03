@@ -173,6 +173,7 @@ namespace NeuV6Free
                 tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;
                 // 面板由 sing-box 提供：sing-box 起来 / 停掉时，窗口跟着换成面板 / 状态页
                 if (form != null && !form.IsDisposed && form.Visible && form.Wanted(Status) != form.Current) form.ShowPage(Status);
+                if (form != null && !form.IsDisposed) await form.SyncSecret();
                 var t = Json.Parse(await GetText("traffic"));
                 today = (t.Get("days") as Dictionary<string, object>).Get(DateTime.Now.ToString("yyyy-MM-dd")) as Dictionary<string, object>;
                 RelaunchIfUpdated();
@@ -382,6 +383,8 @@ namespace NeuV6Free
         readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
         bool ready;
         Status pending;
+        string injected, secretScript;  // 现在填进页面的面板密钥、填它的脚本
+        bool syncing;
         static readonly string BoundsFile = Path.Combine(Program.Data, "window.txt");
 
         const string ErrorPage = @"<!doctype html><meta charset=""utf-8""><style>
@@ -622,13 +625,7 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
                     case "tb:hello": PostMaximized(); break;
                 }
             };
-            // 面板（9090）和助手状态页（9091）各自从 localStorage 取密钥：每次都填文件里的，等于自动登录。
-            // 不能只在没存时填：重新安装后密钥换了，存着的旧密钥会让面板先要密钥
-            var secret = Program.Secret();
-            if (secret != null)
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                    "if (location.hostname === '127.0.0.1' && ['9090', '9091'].includes(location.port)) {" +
-                    $" try {{ localStorage.setItem('neu-secret', {Json.Str(secret)}); }} catch (e) {{}} }}");
+            await SyncSecret();
             // 本机页面在窗口里开，别的网址（GitHub 等）交给默认浏览器
             core.NewWindowRequested += (s, e) => { e.Handled = true; Program.OpenExternal(e.Uri); };
             core.NavigationStarting += (s, e) =>
@@ -648,6 +645,29 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
             };
             ready = true;
             if (pending != null) ShowPage(pending);
+        }
+
+        /// <summary>面板（9090）和助手状态页（9091）各自从 localStorage 取密钥：每次建页面都填文件里的，等于自动登录。
+        /// 不能只在窗口建好时读一次：刚装好、刚升级时助手还没允许这个用户读文件，重新安装、重新生成配置后密钥又会换，
+        /// 那样面板会一直要密钥。所以每次状态检查都再读一遍，变了就换掉脚本、重新载入正显示的页面</summary>
+        public async Task SyncSecret()
+        {
+            var core = web.CoreWebView2;
+            if (core == null || syncing) return;
+            var secret = Program.Secret();
+            if (secret == null || secret == injected) return;
+            syncing = true;
+            try
+            {
+                if (secretScript != null) core.RemoveScriptToExecuteOnDocumentCreated(secretScript);
+                secretScript = await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    "if (location.hostname === '127.0.0.1' && ['9090', '9091'].includes(location.port)) {" +
+                    $" try {{ localStorage.setItem('neu-secret', {Json.Str(secret)}); }} catch (e) {{}} }}");
+                injected = secret;
+                if (Current == Page.Panel || Current == Page.Status) core.Reload();
+            }
+            catch { }
+            finally { syncing = false; }
         }
 
         public Page Wanted(Status st) => st.Helper && st.SingBox ? Page.Panel : st.Helper ? Page.Status : Page.Error;
