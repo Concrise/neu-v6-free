@@ -17,7 +17,8 @@ clash_api_secret: "change-me-to-a-long-random-string"
 # default_landing: "我的节点"
 
 # ---------- 模式二：自带双栈服务器（v6 进、v4 出，只有 v4 的流量也免费） ----------
-# 填了 entry_servers 就是模式二。key 是节点里的 server（服务器的 IPv4），v6 填服务器的 IPv6。
+# entry_enabled: false  # 保留服务器配置，只使用 IPv6 优先模式
+# 默认启用 entry_servers 中的服务器。key 是节点里的 server（服务器的 IPv4），v6 填服务器的 IPv6。
 # 服务器上需要有监听 :: 的 hysteria2 / tuic / vless-reality / anytls 节点，节点本身写在 nodes 或订阅里。
 # entry_servers:
 #   "203.0.113.10":

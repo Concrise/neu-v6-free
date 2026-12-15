@@ -88,6 +88,7 @@ func TestClassify(t *testing.T) {
 		"落地（经服务器）": {"type": "vless", "server": "1.2.3.4", "detour": "免流服务器"},
 		"直连 v4":    {"type": "direct", "domain_resolver": obj{"strategy": "ipv4_only"}},
 		"直连":       {"type": "direct"},
+		"优先":       {"type": "direct", "domain_resolver": obj{"strategy": "prefer_ipv6"}},
 		"v6 节点":    {"type": "vless", "server": "240e::1"},
 	}, EntryMembers: map[string]bool{"港机 Hy2": true}}
 	conn := func(chain, dest string) obj {
@@ -103,6 +104,9 @@ func TestClassify(t *testing.T) {
 		{conn("直连", "240e::1"), kindKey{kind: "v6"}},
 		{conn("直连", "192.168.1.1"), kindKey{kind: "lan"}},
 		{conn("直连", "198.18.0.5"), kindKey{kind: "lan"}},
+		{conn("优先", "198.18.0.5"), kindKey{kind: "other"}},
+		{conn("优先", "1.1.1.1"), kindKey{kind: "v4"}},
+		{conn("优先", "2606:4700:4700::1111"), kindKey{kind: "v6"}},
 		{conn("v6 节点", ""), kindKey{kind: "v6"}},
 		{obj{"chains": []any{"直连"}, "metadata": map[string]any{"host": "ipgw.neu.edu.cn"}}, kindKey{kind: "lan"}},
 	} {

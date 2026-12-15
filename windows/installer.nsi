@@ -25,16 +25,16 @@ BrandingText "neu-v6-free ${VERSION}"
 !define MUI_WELCOMEPAGE_TITLE "安装 ${APPNAME} ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "让能走 IPv6 的流量都走 IPv6（校园网不计费），并带一个网页面板：管理订阅和节点、切换线路、按网站改规则。$\r$\n$\r$\n\
 安装前请先退出其他代理软件（Clash Verge、FlClash、v2rayN……，托盘图标右键退出），包括它们的 TUN 模式。$\r$\n$\r$\n\
-• 装到 C:\neu-v6-free，开机自动运行，自带 sing-box 内核。$\r$\n\
-• 装完会自检能不能上网，不通就暂停，电脑回到普通网络。$\r$\n\
-• 通过后自动打开「${APPNAME}」：窗口里是面板，右下角托盘有 v6 图标。$\r$\n\
+• 装到 C:\neu-v6-free，后台助手随系统启动，打开 App 后启用 sing-box。$\r$\n\
+• 首次启动会检查网络，不通就暂停，电脑回到普通网络。$\r$\n\
+• 装完自动打开「${APPNAME}」：窗口里是面板，右下角托盘有 v6 图标。$\r$\n\
 • 以后的新版本在面板「设置」里一键更新。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "装好了"
 !define MUI_FINISHPAGE_TEXT "「${APPNAME}」应该已经打开了（窗口里是面板），右下角托盘里有 v6 图标；以后从开始菜单或桌面打开。$\r$\n$\r$\n\
-现在已经在省流：有 IPv6 的国内网站走 v6 免费。有机场订阅或自己的服务器，到面板「订阅与节点」里加，改完点「应用」。$\r$\n$\r$\n\
-万一上不了网：会自动暂停；也可以在托盘图标的菜单里暂停。关掉窗口、退出 App 都不影响免流。卸载：设置 → 应用 →「${APPNAME}」。"
+默认使用 IPv6 优先。订阅在「订阅与节点」导入，自有服务器在「概览」添加。$\r$\n$\r$\n\
+万一上不了网：会自动暂停；也可以在托盘图标的菜单里暂停。关闭窗口后继续运行，退出 App 恢复普通网络。卸载：设置 → 应用 →「${APPNAME}」。"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES

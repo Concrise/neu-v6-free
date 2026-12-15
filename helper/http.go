@@ -16,7 +16,7 @@ import (
 // 浏览器里别的网站也能向 127.0.0.1 发请求，所以网页发来的请求只认面板页面（暂停 / 重新启用还认助手自己的状态页）。
 
 func (h *Helper) serve(ln net.Listener) {
-	srv := &http.Server{Handler: http.HandlerFunc(h.handle)}
+	srv := &http.Server{Handler: http.HandlerFunc(h.handle), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		logf("本地助手的 HTTP 服务停了：%v", err)
 	}
@@ -116,7 +116,7 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		uv := h.updateView()
 		h.reply(w, r, 200, obj{"ok": true, "rules": len(c.Targets) > 0, "traffic": true, "apply": true, "client": true,
-			"singbox": running, "tun": running && tunUp(c.TunName), "safe_mode": safe, "server_fallback": fb,
+			"waiting_for_app": h.waitingForApp(), "singbox": running, "tun": running && tunUp(c.TunName), "safe_mode": safe, "server_fallback": fb,
 			"server_checked": h.serverChecked.Load(), "version": h.currentVersion(), "helper": version,
 			"update": obj{"latest": uv["latest"], "available": uv["available"]}})
 
@@ -157,6 +157,27 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 		defer cancel()
 		h.reply(w, r, 200, cachedOwner(ctx, ip))
+
+	case (path == "/app/open" || path == "/app/close") && m == "POST":
+		if !h.desktop || h.noSB || r.Header.Get("Origin") != "" || c.Secret == "" || !h.authorized(r, false) {
+			h.reply(w, r, 403, obj{"error": "需要桌面客户端和面板密钥"})
+			return
+		}
+		body, err := readObj(r, 1024)
+		pid := int(getNum(body, "pid"))
+		if err != nil || pid <= 1 || pid > 1<<31-1 {
+			h.reply(w, r, 400, obj{"error": "无效的桌面进程"})
+			return
+		}
+		if path == "/app/open" {
+			if err := h.openAppSession(pid); err != nil {
+				h.fail(w, r, err, "")
+				return
+			}
+		} else if s := h.app.Load(); s != nil && s.pid == pid {
+			h.closeAppSession(s)
+		}
+		h.reply(w, r, 200, obj{"ok": true})
 
 	case (path == "/pause" || path == "/resume") && m == "POST":
 		if !h.authorized(r, true) {
@@ -303,9 +324,11 @@ input{padding:6px 10px;border:1px solid var(--line);border-radius:8px}.muted{col
 <script>
 const $=(i)=>document.getElementById(i);let h=null;try{$("sec").value=localStorage.getItem("neu-secret")||""}catch{}
 async function load(){h=await (await fetch("/health",{cache:"no-store"})).json();
-$("st").innerHTML=h.safe_mode?` + "`" + `<b class="warn">已暂停（安全模式）</b>：电脑现在走普通网络。<br>原因：${h.safe_mode.reason}<br><span class="muted">${h.safe_mode.since.replace("T"," ")} 起</span>` + "`" + `
-:(h.singbox?'<b class="ok">运行中</b>：sing-box 正常接管网络。'+(h.server_fallback?` + "`" + `<br><span class="warn">连不上免流服务器，已自动改走「不用服务器」（原来是「${h.server_fallback.previous}」，${String(h.server_fallback.since).replace("T"," ")} 起）；能连上后自动切回。</span>` + "`" + `:''):'<b class="warn">sing-box 没有运行</b>');
-$("go").textContent=h.safe_mode||!h.singbox?"重新启用":"暂停（回到普通网络）";}
+$("go").disabled=!!h.waiting_for_app;
+if(h.waiting_for_app){$("st").textContent="正在使用普通网络。请打开「校园网 v6 免流」App。";$("go").textContent="等待 App 启动";return;}
+$("st").className="card "+(h.safe_mode||!h.singbox||h.server_fallback?"warn":"ok");
+$("st").textContent=h.safe_mode?"已暂停 · "+h.safe_mode.reason:!h.singbox?"内核未启动":h.server_fallback?"临时直连 · IPv4 计费":"运行中";
+$("go").textContent=h.safe_mode||!h.singbox?"重新启用":"暂停";}
 $("go").onclick=async()=>{const s=$("sec").value.trim();try{localStorage.setItem("neu-secret",s)}catch{}
 $("msg").textContent="处理中……（重新启用要等十几秒确认能上网）";
 const r=await fetch(h.safe_mode||!h.singbox?"/resume":"/pause",{method:"POST",headers:{Authorization:"Bearer "+s}});

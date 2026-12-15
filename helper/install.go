@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -137,7 +138,8 @@ func install(o installOpts) int {
 		markPending(p.Profile())
 	}
 	if err := installApp(src, p); err != nil {
-		say("注意：装 App 失败：%v", err)
+		say("安装桌面程序失败：%v", err)
+		return 1
 	}
 	installExtras(src, p)
 	hardenPermissions(p)
@@ -161,18 +163,38 @@ func install(o installOpts) int {
 		say("安装失败：注册系统服务失败：%v", err)
 		return 1
 	}
+	desktop := desktopInstall(p, port)
+	if desktop {
+		createShortcuts(p)
+		if o.noOpen {
+			say("安装完成。打开 App 后开始免流。")
+			return 0
+		}
+		openApp(p, secret, o.user)
+	}
 	say("本地助手已启动，正在自检能不能上网（最多一分钟）……")
 	// 等 sing-box 和 TUN 网卡真的起来（只看进程在不在不够：打开 TUN 卡住时进程还在，网络照常直连）
 	var h obj
 	for i := 0; i < 60 && !(h != nil && h["tun"] == true); i++ {
 		time.Sleep(time.Second)
 		h = health(port)
+		if h["safe_mode"] != nil {
+			break
+		}
+	}
+	if desktop && h["safe_mode"] != nil {
+		say("已暂停，详情见 App 状态页。")
+		return 2
+	}
+	if desktop && h != nil && h["waiting_for_app"] == true {
+		say("桌面程序未运行。打开 App 后开始免流。")
+		return 0
 	}
 	st := "broken"
 	if h != nil && h["tun"] == true {
 		for i := 0; i < 6; i++ {
 			time.Sleep(4 * time.Second)
-			if st = netState(); st == "ok" {
+			if st = netState(context.Background()); st == "ok" {
 				break
 			}
 		}
@@ -184,11 +206,14 @@ func install(o installOpts) int {
 		if h == nil || h["tun"] != true {
 			reason = "装上后 sing-box 没起来（或者 TUN 网卡没打开）"
 		}
+		if desktop && health(port)["waiting_for_app"] == true {
+			return 0
+		}
 		pauseHelper(port, installedSecret, reason)
 		without := false
 		for i := 0; i < 3 && !without; i++ {
 			time.Sleep(3 * time.Second)
-			without = tunOK()
+			without = tunOK(context.Background())
 		}
 		switch {
 		case h == nil:
@@ -205,16 +230,18 @@ func install(o installOpts) int {
 		say("%s", tail(p.SingBoxLog(), 20))
 		say("%s", tail(p.HelperLog(), 10))
 		// 程序已经装好（暂停着）：照样放入口、打开 App，状态页里能看原因、点「重新启用」
-		createShortcuts(p)
-		if !o.noOpen {
+		if !desktop {
+			createShortcuts(p)
+		}
+		if !desktop && !o.noOpen {
 			openApp(p, secret, o.user)
 		}
 		return 2
 	}
-	say("安装完成：自检通过，经 sing-box 能正常上网；开机自动启动。")
+	say("安装完成：自检通过，经 sing-box 能正常上网。")
 	// 再等本地助手查一次免流服务器（模式二）：连不上时它会自动改走「不用服务器」
 	for i := 0; i < 15; i++ {
-		if h = health(port); h != nil && h["server_checked"] == true {
+		if h = health(port); h != nil && (h["server_checked"] == true || h["waiting_for_app"] == true) {
 			break
 		}
 		time.Sleep(3 * time.Second)
@@ -225,11 +252,13 @@ func install(o installOpts) int {
 	say("万一以后上不了网：本地助手会自动暂停 sing-box；也可以打开 http://127.0.0.1:%d/ 手动暂停或重新启用。", port)
 	say("")
 	say("面板：http://127.0.0.1:9090/ui")
-	if secret != "" {
+	if secret != "" && !desktop {
 		say("面板密钥：%s（App 会自动登录；用浏览器打开面板时要用）", secret)
 	}
-	createShortcuts(p)
-	if !o.noOpen {
+	if !desktop {
+		createShortcuts(p)
+	}
+	if !desktop && !o.noOpen {
 		openApp(p, secret, o.user)
 	}
 	say("以后订阅、节点、设置都在面板里改（「订阅与节点」「设置」），新版本在面板「设置」里一键更新。")
@@ -331,7 +360,7 @@ func cmdUninstall(args []string) {
 	stopStray(p.SingBox())
 	restoreWeakHost(p)
 	removeApp(p)
-	keep := map[string]bool{"profile.json": true, "traffic.json": true, "rules": true, "uninstall-neu-v6-free.exe": true}
+	keep := map[string]bool{"weakhost.json": true, "profile.json": true, "traffic.json": true, "rules": true, "uninstall-neu-v6-free.exe": true}
 	for _, d := range uniq(p.Bin, p.Etc, p.Var) {
 		entries, _ := os.ReadDir(d)
 		for _, e := range entries {

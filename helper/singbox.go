@@ -167,7 +167,7 @@ func (h *Helper) enterSafeMode(reason string) {
 
 func (h *Helper) leaveSafeMode() error {
 	os.Remove(h.p.SafeFile())
-	h.restarts = nil
+	h.restarts, h.fails, h.offline = nil, 0, 0
 	h.firstCheck = true
 	return h.sb.start()
 }
@@ -177,11 +177,13 @@ func (h *Helper) waitNet(seconds int) string {
 	end := time.Now().Add(time.Duration(seconds) * time.Second)
 	st := "broken"
 	for time.Now().Before(end) {
-		time.Sleep(4 * time.Second)
+		if !waitFor(h.networkContext(), 4*time.Second) {
+			return "stopped"
+		}
 		if !tunUp(h.conf().TunName) {
 			continue
 		}
-		if st = netState(); st == "ok" {
+		if st = netState(h.networkContext()); st == "ok" {
 			return st
 		}
 	}
@@ -196,11 +198,16 @@ func (h *Helper) okWithoutSingBox() bool {
 	h.sb.stop()
 	restoreWeakHost(h.p)
 	for i := 0; i < 3; i++ {
-		time.Sleep(3 * time.Second)
-		if tunOK() {
+		if !waitFor(h.networkContext(), 3*time.Second) {
+			return false
+		}
+		if tunOK(h.networkContext()) {
 			logf("停掉 sing-box 后能上网：是 sing-box 的问题")
 			return true
 		}
+	}
+	if h.waitingForApp() {
+		return false
 	}
 	if err := h.sb.start(); err != nil {
 		logf("启动 sing-box 失败：%v", err)
@@ -227,11 +234,17 @@ func (h *Helper) resume() (obj, error) {
 	}
 	h.ctl.Lock()
 	defer h.ctl.Unlock()
+	if h.waitingForApp() {
+		return nil, bad("请先打开桌面 App")
+	}
 	if err := h.leaveSafeMode(); err != nil {
 		h.enterSafeMode("sing-box 启动失败：" + err.Error())
 		return nil, bad("sing-box 启动失败：%v", err)
 	}
 	st := h.checkAfterStart()
+	if h.waitingForApp() {
+		return nil, bad("App 已退出")
+	}
 	if st == "broken" {
 		h.enterSafeMode("重新启用后经 sing-box 仍然上不了网")
 		return nil, bad("重新启用后经 sing-box 仍然上不了网，已再次暂停。看 sing-box.log；离开校园网时先在面板里选「不用服务器」")
@@ -275,7 +288,11 @@ func (h *Helper) supervise() {
 }
 
 func (h *Helper) superviseTick() {
-	if h.safeMode() != nil {
+	if h.waitingForApp() || h.safeMode() != nil {
+		if platformName == "windows" && time.Since(h.lastWatch) > time.Minute {
+			restoreWeakHost(h.p)
+			h.lastWatch = time.Now()
+		}
 		return
 	}
 	if !h.sb.running() {
@@ -306,12 +323,15 @@ func (h *Helper) superviseTick() {
 	if time.Since(h.lastWatch) < 30*time.Second {
 		return
 	}
-	h.lastWatch = time.Now()
 	if time.Since(h.sb.lastStart) < 20*time.Second {
 		return // 刚启动，等它准备好
 	}
+	h.lastWatch = time.Now()
 	fixWeakHost(h.p) // 新插上的网卡（网线、USB 网卡）
-	st := netState()
+	st := netState(h.networkContext())
+	if h.waitingForApp() {
+		return
+	}
 	if st == "broken" {
 		h.fails++
 		logf("经 sing-box 上不了网，绕过它能上（第 %d 次）", h.fails)

@@ -34,7 +34,8 @@ mac 和 windows 会顺便下载规则集到 `rules/`，所以生成时要能访�
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
-| `entry_servers` | 空 | 服务器的 IPv4 → `{ v6, label, hy2_brutal?, landing? }`。有它就是第二部分。服务器节点本身写在 `nodes` 或订阅里 |
+| `entry_servers` | 空 | 服务器的 IPv4 → `{ v6, label, hy2_brutal?, landing? }`。服务器节点写在 `nodes` 或订阅里 |
+| `entry_enabled` | 有服务器时启用 | 设为 `false` 可保留服务器配置并切回 IPv6 优先 |
 | `entry_default` | 自动选最快 | 「免流服务器」默认用第一台服务器的哪个协议：`vless`（Reality）/ `hysteria2` / `tuic` / `anytls` |
 | `hy2_brutal` | 不用 | 自己服务器的 Hysteria2 用 Brutal：`{ up_mbps, down_mbps }`，可在 `entry_servers` 里按服务器单独设 |
 | `landings_via_entry` | `true` | 订阅节点默认先经免流服务器（免费），另留一个「（直连 v4）」副本 |

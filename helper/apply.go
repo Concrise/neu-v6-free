@@ -220,7 +220,7 @@ func (h *Helper) applyInline(body obj) (obj, error) {
 }
 
 // 把生成目录（cli.js 的 out/<平台>，或 applyInline 的临时目录）里的新配置装好并重启 sing-box
-func (h *Helper) applyDir(src string) (obj, error) {
+func (h *Helper) applyDir(src string) (result obj, applyErr error) {
 	src, _ = filepath.Abs(src)
 	cfgFile := filepath.Join(src, "config.json")
 	b, err := os.ReadFile(cfgFile)
@@ -236,17 +236,12 @@ func (h *Helper) applyDir(src string) (obj, error) {
 	}
 	h.ctl.Lock()
 	defer h.ctl.Unlock()
-	if err := installPanelAndRules(src, h.p, true); err != nil {
+	if h.waitingForApp() {
+		return nil, bad("请打开桌面 App 后再应用配置")
+	}
+	// groups.json 决定面板显示的模式和分组。和内核配置一起提交，检查失败时保持一致。
+	if err := installPanelAndRules(src, h.p, false); err != nil {
 		return nil, err
-	}
-	if exists(filepath.Join(src, "VERSION")) {
-		copyFile(filepath.Join(src, "VERSION"), h.p.Version(), 0o644)
-	}
-	if pf := filepath.Join(src, "profile.json"); exists(pf) { // 命令行的设置覆盖面板里的
-		if err := copyFile(pf, h.p.Profile(), 0o600); err != nil {
-			return nil, err
-		}
-		protect(h.p.Profile())
 	}
 	for _, x := range getList(getObj(conf, "route"), "rule_set") { // 「我的规则」的文件缺了就补一个空的
 		rs, _ := x.(map[string]any)
@@ -259,7 +254,7 @@ func (h *Helper) applyDir(src string) (obj, error) {
 		return nil, err
 	}
 	protect(staged)
-	if out, err := exec.Command(h.p.SingBox(), "check", "--disable-color", "-c", staged).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(h.networkContext(), h.p.SingBox(), "check", "--disable-color", "-c", staged).CombinedOutput(); err != nil {
 		os.Remove(staged)
 		return nil, bad("sing-box 检查没通过，旧配置没动：%s", cmdErr(out, err))
 	}
@@ -268,12 +263,66 @@ func (h *Helper) applyDir(src string) (obj, error) {
 		return nil, err
 	}
 	protect(backup)
+	if h.waitingForApp() {
+		return nil, bad("App 已退出，配置未应用")
+	}
+	groups := filepath.Join(h.p.Panel(), "groups.json")
+	if f := filepath.Join(src, "panel", "groups.json"); exists(f) {
+		old, err := os.ReadFile(groups)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		if err := copyFile(f, groups, 0o644); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if applyErr == nil {
+				return
+			}
+			var err error
+			if old == nil {
+				err = os.Remove(groups)
+			} else {
+				err = writeAtomic(groups, old, 0o644)
+			}
+			if err != nil {
+				logf("恢复面板分组失败：%v", err)
+			}
+		}()
+	}
 	if err := os.Rename(staged, h.p.Config()); err != nil {
 		return nil, err
 	}
+	rollback := func() error {
+		if err := os.Rename(backup, h.p.Config()); err != nil {
+			return err
+		}
+		return h.reload()
+	}
 	if err := h.reload(); err != nil {
+		if e := rollback(); e != nil {
+			return nil, bad("加载新配置失败，恢复旧配置失败：%v", e)
+		}
 		return nil, err
 	}
+	// 只有通过检查才覆盖命令行附带的版本和个人设置。
+	defer func() {
+		if applyErr != nil {
+			return
+		}
+		if v := filepath.Join(src, "VERSION"); exists(v) {
+			if e := copyFile(v, h.p.Version(), 0o644); e != nil {
+				logf("保存版本失败：%v", e)
+			}
+		}
+		if pf := filepath.Join(src, "profile.json"); exists(pf) {
+			if e := copyFile(pf, h.p.Profile(), 0o600); e != nil {
+				logf("保存面板设置失败：%v", e)
+			}
+			protect(h.p.Profile())
+		}
+	}()
+
 	c := h.conf()
 	if len(c.Targets) > 0 {
 		h.rulesMu.Lock()
@@ -284,7 +333,9 @@ func (h *Helper) applyDir(src string) (obj, error) {
 		return obj{"ok": true, "restarted": false, "helper_updated": false, "server_fallback": h.fallback()}, nil
 	}
 	// 更新配置 = 重新启用
-	if h.safeMode() != nil {
+	if h.waitingForApp() {
+		err = bad("App 已退出")
+	} else if h.safeMode() != nil {
 		err = h.leaveSafeMode()
 	} else {
 		err = h.sb.start()
@@ -293,10 +344,18 @@ func (h *Helper) applyDir(src string) (obj, error) {
 	if err != nil {
 		logf("启动 sing-box 失败：%v", err)
 	}
-	if h.checkAfterStart() == "broken" {
-		os.Rename(backup, h.p.Config())
-		h.reload()
-		h.sb.start()
+	if err != nil || h.checkAfterStart() == "broken" || h.waitingForApp() {
+		if e := rollback(); e != nil {
+			h.enterSafeMode("恢复旧配置失败：" + e.Error())
+			return nil, bad("恢复旧配置失败，已暂停：%v", e)
+		}
+		if h.waitingForApp() {
+			return nil, bad("App 已退出，已撤回未完成自检的配置")
+		}
+		if e := h.sb.start(); e != nil {
+			h.enterSafeMode("旧配置启动失败：" + e.Error())
+			return nil, bad("旧配置启动失败，已暂停：%v", e)
+		}
 		st := h.checkAfterStart()
 		extra := ""
 		if st == "broken" {

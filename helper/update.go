@@ -145,6 +145,10 @@ func (h *Helper) installUpdate() (obj, error) {
 		return nil, bad("已经是最新版本")
 	}
 	h.upd.mu.Lock()
+	if h.upd.asset == nil {
+		h.upd.mu.Unlock()
+		return nil, bad("暂无可用安装包")
+	}
 	asset, sumsURL := *h.upd.asset, h.upd.sums
 	h.upd.mu.Unlock()
 	if sumsURL == "" {
@@ -194,7 +198,7 @@ func (h *Helper) installUpdate() (obj, error) {
 	}
 	installExtras(pkg, h.p) // windows：卸载、更新的小脚本
 	if err := installApp(pkg, h.p); err != nil {
-		logf("换 App 失败：%v", err)
+		return nil, bad("更新桌面程序失败：%v", err)
 	}
 	restart := !sameFile(filepath.Join(pkg, selfName), h.p.Self())
 	if restart {

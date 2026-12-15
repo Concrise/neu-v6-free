@@ -24,7 +24,7 @@ func (h *Helper) clash(method, path string, body any) (obj, error) {
 	if body != nil {
 		rd = bytes.NewReader(marshal(body))
 	}
-	req, err := http.NewRequest(method, c.API+path, rd)
+	req, err := http.NewRequestWithContext(h.networkContext(), method, c.API+path, rd)
 	if err != nil {
 		return nil, err
 	}
@@ -76,6 +76,9 @@ type Fallback struct {
 }
 
 func (h *Helper) fallback() *Fallback {
+	if h.conf().Out[entryName] == nil {
+		return nil
+	}
 	var f Fallback
 	if readJSON(h.p.Fallback(), &f) != nil {
 		return nil
@@ -85,7 +88,10 @@ func (h *Helper) fallback() *Fallback {
 
 // 模式二才有「免流服务器」。quick：刚启动 / 更新 / 重新启用后立刻判断（连续 2 次连不上就切），平时要连续 3 次
 func (h *Helper) serverCheck(quick bool) {
-	h.serverChecked.Store(true)
+	if h.waitingForApp() {
+		return
+	}
+	defer h.serverChecked.Store(true)
 	if h.conf().Out[entryName] == nil {
 		return
 	}
@@ -130,10 +136,12 @@ func (h *Helper) serverCheck(quick bool) {
 			return
 		}
 		if i+1 < tries {
-			time.Sleep(4 * time.Second)
+			if !waitFor(h.networkContext(), 4*time.Second) {
+				return
+			}
 		}
 	}
-	if !directOK() { // 网络本身不通，不是服务器的问题
+	if h.waitingForApp() || !directOK(h.networkContext()) { // 网络本身不通，不是服务器的问题
 		h.guardFails = 0
 		return
 	}

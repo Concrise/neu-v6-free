@@ -252,7 +252,7 @@ func grantSecret(p Paths) {
 
 func grantSecretLoop(p Paths) {
 	for {
-		time.Sleep(time.Minute)
+		time.Sleep(5 * time.Second)
 		grantSecret(p)
 	}
 }
@@ -410,26 +410,34 @@ func setWeakHost(row *windows.MibIpInterfaceRow, on bool) error {
 
 func fixWeakHost(p Paths) {
 	saved := map[string]string{}
-	readJSON(weakHostFile(p), &saved)
-	changed := false
+	if err := readJSON(weakHostFile(p), &saved); !os.IsNotExist(err) && (err != nil || saved == nil) {
+		logf("网卡备份无法读取，保留原设置")
+		return
+	}
 	for _, ifc := range physicalInterfaces() {
 		for fam, af := range families {
 			row, ok := ipInterface(ifc.luid, af)
 			if !ok || row.WeakHostSend == 0 {
 				continue
 			}
+			key := ifc.guid + "|" + fam
+			if _, recorded := saved[key]; !recorded {
+				saved[key] = "Enabled"
+				if err := writeAtomic(weakHostFile(p), marshal(saved), 0o644); err != nil {
+					logf("无法备份网卡设置，保留原值：%v", err)
+					delete(saved, key)
+					continue
+				}
+			}
 			if err := setWeakHost(row, false); err != nil {
 				logf("关闭网卡「%s」%s 的 WeakHostSend 失败：%v", ifc.alias, fam, err)
 				continue
 			}
-			saved[ifc.guid+"|"+fam] = "Enabled"
-			changed = true
+
 			logf("网卡「%s」的 %s 打开了 WeakHostSend（会让 sing-box 自己的连接绕回 TUN），已暂时关掉，停止时恢复", ifc.alias, fam)
 		}
 	}
-	if changed {
-		writeAtomic(weakHostFile(p), marshal(saved), 0o644)
-	}
+
 }
 
 func restoreWeakHost(p Paths) {
@@ -443,10 +451,21 @@ func restoreWeakHost(p Paths) {
 		for _, ifc := range ifs {
 			if strings.EqualFold(ifc.guid, guid) {
 				if row, ok := ipInterface(ifc.luid, families[fam]); ok {
-					setWeakHost(row, v == "Enabled")
+					if err := setWeakHost(row, v == "Enabled"); err == nil {
+						delete(saved, k)
+					} else {
+						logf("恢复网卡设置失败：%v", err)
+					}
 				}
 			}
 		}
+	}
+	if len(saved) > 0 {
+		if err := writeAtomic(weakHostFile(p), marshal(saved), 0o644); err != nil {
+			logf("保存待恢复网卡记录失败：%v", err)
+		}
+		logf("还有 %d 项网卡设置待恢复", len(saved))
+		return
 	}
 	os.Remove(weakHostFile(p))
 	logf("已把物理网卡的 WeakHostSend 恢复成原来的设置")
@@ -582,4 +601,18 @@ func runService(name string, fn func(stop <-chan struct{}) int) {
 		close(stop)
 	}()
 	os.Exit(fn(stop))
+}
+
+func processStart(pid int) int64 {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(h)
+	var start, exit, kernel, user windows.Filetime
+	if ev, _ := windows.WaitForSingleObject(h, 0); ev != uint32(windows.WAIT_TIMEOUT) ||
+		windows.GetProcessTimes(h, &start, &exit, &kernel, &user) != nil {
+		return 0
+	}
+	return start.Nanoseconds()
 }

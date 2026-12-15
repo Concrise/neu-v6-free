@@ -1,8 +1,9 @@
 // 「校园网 v6 免流」的 Mac 外壳：一个窗口（里面是本机面板 http://127.0.0.1:9090/ui）+ 菜单栏图标
 // （运行状态、暂停 / 重新启用、今天的流量）。真正干活的是 sing-box 和本地助手（root 服务），
-// 这个 App 只是界面：退出它不影响免流。
+// 助手只在 App 存活期间运行 sing-box。
 // 编译：cli.js --package 用 swiftc 编出 arm64 + x86_64 合成通用二进制（见 cli.js 的 macApp），最低 macOS 13。
 import AppKit
+import CFNetwork
 import ServiceManagement
 import WebKit
 
@@ -126,6 +127,62 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     var polled = false  // 第一次状态检查回来之前窗口先空着，免得闪一下出错页
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
+    var sessionOpened = false
+    var opening = false
+    var quitting = false
+    var checkedConflicts = false
+    var relaunching = false
+    var importOnOpen = false
+    var sessionSecret: String?
+
+    func checkConflicts() -> Bool {
+        if checkedConflicts { return true }
+        checkedConflicts = true
+        let names = NSWorkspace.shared.runningApplications.compactMap { $0.localizedName }.filter {
+            let name = $0.lowercased()
+            return ["clash", "flclash", "v2ray", "surge", "shadowrocket", "mihomo", "nekoray", "sing-box", "hiddify", "stash"].contains { name.hasPrefix($0) }
+        }
+        let proxy = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any]
+        let enabled = ["HTTPEnable", "HTTPSEnable", "SOCKSEnable", "ProxyAutoConfigEnable"].contains { proxy?[$0] as? Int == 1 }
+        guard enabled || !names.isEmpty else { return true }
+        let a = NSAlert()
+        a.messageText = "检测到其他代理设置或客户端"
+        let found = names + (enabled ? ["系统代理已开启"] : [])
+        a.informativeText = found.joined(separator: "、") + "。同时启用两个 TUN 可能导致断网。请先关闭其他客户端的 TUN 和系统代理，再继续。可导入已有订阅，合并节点。"
+        a.addButton(withTitle: "退出")
+        a.addButton(withTitle: "继续启动")
+        a.addButton(withTitle: "启动并导入订阅")
+        NSApp.activate(ignoringOtherApps: true)
+        let choice = a.runModal()
+        if choice == .alertFirstButtonReturn { NSApp.terminate(nil); return false }
+        importOnOpen = choice == .alertThirdButtonReturn
+        if importOnOpen { showWindow() }
+        return true
+    }
+
+    func appSession(_ action: String, _ done: @escaping (Int) -> Void) {
+        guard let secret = sessionSecret ?? panelSecret() else { done(403); return }
+        var req = URLRequest(url: URL(string: "app/" + action, relativeTo: HELPER)!)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 22
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["pid": ProcessInfo.processInfo.processIdentifier])
+        req.setValue("Bearer " + secret, forHTTPHeaderField: "Authorization")
+        session.dataTask(with: req) { _, resp, _ in
+            DispatchQueue.main.async { done((resp as? HTTPURLResponse)?.statusCode ?? 0) }
+        }.resume()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if relaunching || !sessionOpened { return .terminateNow }
+        if quitting { return .terminateLater }
+        quitting = true
+        busy = "正在恢复普通网络……"
+        DispatchQueue.main.async {
+            self.appSession("close") { _ in sender.reply(toApplicationShouldTerminate: true) }
+        }
+        return .terminateLater
+    }
+
     // MARK: 启动
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -148,7 +205,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         menu.delegate = self
         item.menu = menu
 
-        firstRunLoginItem()
         poll()
         Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.poll() }
 
@@ -168,8 +224,34 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     // MARK: 状态
 
     func poll() {
+        guard !quitting && !opening else { return }
         getJSON("health") { [weak self] h in
-            guard let self else { return }
+            guard let self, !self.quitting, !self.opening else { return }
+            if h?["waiting_for_app"] as? Bool == true {
+                self.opening = true
+                guard self.checkConflicts() else { return }
+                self.appSession("open") { code in
+                    guard !self.quitting else { return }
+                    if code == 403 {
+                        let a = NSAlert()
+                        a.messageText = "请输入面板密钥以启动"
+                        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+                        a.accessoryView = field
+                        a.addButton(withTitle: "启动")
+                        a.addButton(withTitle: "退出")
+                        if a.runModal() != .alertFirstButtonReturn { NSApp.terminate(nil); return }
+                        self.sessionSecret = field.stringValue
+                        if self.window != nil {
+                            self.window?.orderOut(nil)
+                            self.window = nil
+                            self.showWindow()
+                        }
+                    }
+                    self.opening = false
+                    if code == 200 { self.sessionOpened = true; self.poll() }
+                }
+                return
+            }
             self.status = h.map(Status.init) ?? Status()
             self.polled = true
             self.item.button?.image = self.icon(self.status.running ? .on : (self.status.safeReason != nil ? .paused : .problem))
@@ -194,7 +276,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"\(bg)", Bundle.main.bundlePath]
-        try? p.run()
+        do { try p.run() } catch { return }
+        relaunching = true
         NSApp.terminate(nil)
     }
 
@@ -258,7 +341,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         let login = add(menu, "开机时自动打开", #selector(toggleLogin), "")
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         info(menu, "版本 \(st.version.isEmpty ? version : st.version)")
-        add(menu, "退出（免流照常运行）", #selector(quit), "q")
+        add(menu, "退出并恢复普通网络", #selector(quit), "q")
     }
 
     func info(_ menu: NSMenu, _ title: String) {
@@ -279,13 +362,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
 
     @objc func openUpdate() {
         showWindow()
-        if shown == .panel { web.load(URLRequest(url: URL(string: "#settings", relativeTo: PANEL)!)) }
+        if shown == .panel { web.load(URLRequest(url: URL(string: "#/settings/update", relativeTo: PANEL)!)) }
     }
 
     @objc func quit() { NSApp.terminate(nil) }
 
     @objc func togglePause() {
-        guard let secret = panelSecret() else {
+        guard let secret = sessionSecret ?? panelSecret() else {
             return alert("读不到面板密钥", "当前账户不是管理员，或者没装好。可以在面板里暂停 / 重新启用。")
         }
         let pausing = status.running
@@ -324,13 +407,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         }
     }
 
-    /// 第一次打开时默认加入登录项，这样重启后菜单栏图标还在
-    func firstRunLoginItem() {
-        guard !UserDefaults.standard.bool(forKey: "loginItemSet") else { return }
-        try? SMAppService.mainApp.register()
-        UserDefaults.standard.set(true, forKey: "loginItemSet")
-    }
-
     func alert(_ title: String, _ text: String) {
         let a = NSAlert()
         a.messageText = title
@@ -358,7 +434,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             WKUserScript(source: titleBarScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // 面板（9090）和助手状态页（9091）各自从 localStorage 取密钥：每次都填文件里的，等于自动登录。
         // 不能只在没存时填：重新安装后密钥换了，存着的旧密钥会让面板先要密钥
-        if let s = panelSecret(), let js = try? JSONSerialization.data(withJSONObject: [s]),
+        if let s = sessionSecret ?? panelSecret(), let js = try? JSONSerialization.data(withJSONObject: [s]),
             let arr = String(data: js, encoding: .utf8)
         {
             let src = """
@@ -407,7 +483,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         guard web != nil, polled else { return }
         shown = wanted
         switch shown {
-        case .panel: web.load(URLRequest(url: PANEL))
+        case .panel:
+            web.load(URLRequest(url: importOnOpen ? URL(string: "#/subs", relativeTo: PANEL)! : PANEL))
         case .status: web.load(URLRequest(url: HELPER))
         default: web.loadHTMLString(errorPage, baseURL: nil)
         }
@@ -424,6 +501,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         <p>一直这样的话：重新运行安装包；或在终端运行
         <code>sudo launchctl kickstart -k system/local.neu-v6-free</code>。</p>
         """
+
+    func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
+        if w.url?.port == PANEL.port { importOnOpen = false }
+    }
 
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
         // 面板打不开（sing-box 刚停）：先显示出错页，下一轮状态检查再换成该显示的页面
@@ -527,7 +608,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             ("关于 校园网 v6 免流", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", nil),
             ("-", nil, "", nil),
             ("隐藏", #selector(NSApplication.hide(_:)), "h", nil),
-            ("退出（免流照常运行）", #selector(quit), "q", self),
+            ("退出并恢复普通网络", #selector(quit), "q", self),
         ])
         sub("编辑", [
             ("撤销", Selector(("undo:")), "z", nil), ("重做", Selector(("redo:")), "Z", nil), ("-", nil, "", nil),

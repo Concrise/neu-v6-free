@@ -1,6 +1,6 @@
 // 「校园网 v6 免流」的 Windows 外壳：一个窗口（里面是本机面板 http://127.0.0.1:9090/ui，用 WebView2 显示）+ 托盘图标
 // （运行状态、暂停 / 重新启用、今天的流量）。真正干活的是 sing-box 和本地助手（以 SYSTEM 运行的 Windows 服务），
-// 这个程序只是界面：退出它不影响免流。和 mac/app/main.swift 做的事一样。
+// 助手只在 App 存活期间运行 sing-box。和 mac/app/main.swift 做的事一样。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -119,7 +119,56 @@ namespace NeuV6Free
         public bool Polled;  // 第一次状态检查回来之前窗口先空着，免得闪一下出错页
         Dictionary<string, object> today;
         string busy;  // 正在暂停 / 重新启用时显示在菜单第一行
-        bool polling;
+        bool polling, quitting, checkedConflicts, sessionOpened;
+        public bool ImportOnOpen;
+
+        bool CheckConflicts()
+        {
+            if (checkedConflicts) return true;
+            checkedConflicts = true;
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var names = new[] { "clash", "flclash", "v2rayn", "mihomo", "nekoray", "nekobox", "hiddify", "sing-box", "verge-mihomo" };
+            foreach (var p in Process.GetProcesses())
+            {
+                using (p)
+                {
+                    try
+                    {
+                        var name = p.ProcessName;
+                        if (names.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase))) found.Add(name);
+                    }
+                    catch { }
+                }
+            }
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
+            if (k?.GetValue("ProxyEnable") is int enabled && enabled == 1 || k?.GetValue("AutoConfigURL") is string url && url.Length > 0)
+                found.Add("系统代理已开启");
+            if (found.Count == 0) return true;
+            var choice = MessageBox.Show("检测到 " + string.Join("、", found) +
+                "。同时启用两个 TUN 可能导致断网。请先关闭其他客户端的 TUN 和系统代理，再继续。\n\n是否启动并导入已有订阅？\n是 = 启动并导入订阅，否 = 仅启动，取消 = 退出。",
+                Program.Name, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button3);
+            if (choice == DialogResult.Cancel) { Quit(); return false; }
+            ImportOnOpen = choice == DialogResult.Yes;
+            if (ImportOnOpen) ShowWindow();
+            return true;
+        }
+
+        async Task<bool> AppSession(string action)
+        {
+            var secret = Program.Secret();
+            if (secret == null) return false;
+            try
+            {
+                using var proc = Process.GetCurrentProcess();
+                using var req = new HttpRequestMessage(HttpMethod.Post, Program.Helper + "app/" + action)
+                    { Content = new StringContent("{\"pid\":" + proc.Id + "}") };
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(22));
+                using var response = await slow.SendAsync(req, timeout.Token);
+                return response.IsSuccessStatusCode;
+            }
+            catch { return false; }
+        }
 
         public App(EventWaitHandle show, bool background)
         {
@@ -135,11 +184,10 @@ namespace NeuV6Free
             tray.Visible = true;
             new Thread(() => { while (true) { show.WaitOne(); ui.BeginInvoke((Action)ShowWindow); } }) { IsBackground = true }.Start();
 
-            FirstRunAutostart();
             var timer = new System.Windows.Forms.Timer { Interval = 4000 };
             timer.Tick += (s, e) => Poll();
             timer.Start();
-            Poll();
+            ui.BeginInvoke((Action)Poll);
             // 开机自动启动时只放托盘图标；用户自己打开时直接给窗口
             if (!background) ShowWindow();
         }
@@ -158,11 +206,20 @@ namespace NeuV6Free
 
         async void Poll()
         {
-            if (polling) return;
+            if (polling || quitting) return;
             polling = true;
             try
             {
                 var h = Json.Parse(await GetText("health"));
+                if (quitting) return;
+                if (h.Get("waiting_for_app") as bool? == true)
+                {
+                    if (!CheckConflicts() || quitting) return;
+                    sessionOpened = await AppSession("open");
+                    if (quitting) return;
+                    h = Json.Parse(await GetText("health"));
+                    if (quitting) return;
+                }
                 // 重新启用时助手要十几秒确认能上网，这期间它顾不上回应 /health（一次只处理一个请求）：
                 // 保持原来的状态，别把图标变成出问题、把窗口换成出错页
                 if (h == null && busy != null) return;
@@ -176,7 +233,7 @@ namespace NeuV6Free
                 if (form != null && !form.IsDisposed) await form.SyncSecret();
                 var t = Json.Parse(await GetText("traffic"));
                 today = (t.Get("days") as Dictionary<string, object>).Get(DateTime.Now.ToString("yyyy-MM-dd")) as Dictionary<string, object>;
-                RelaunchIfUpdated();
+                if (!quitting) RelaunchIfUpdated();
             }
             finally { polling = false; }
         }
@@ -190,7 +247,7 @@ namespace NeuV6Free
             var bg = form != null && !form.IsDisposed && form.Visible ? "" : " --background";
             Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping -n 3 127.0.0.1 >nul & start \"\" \"{Application.ExecutablePath}\"{bg}")
             { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
-            Quit();
+            FinishQuit();
         }
 
         string StatusLine()
@@ -272,7 +329,7 @@ namespace NeuV6Free
             var auto = Add(m, "开机时自动打开", () => SetAutostart(!AutostartOn()));
             auto.Checked = AutostartOn();
             Info(m, "版本 " + (st.Version == "" ? version : st.Version));
-            Add(m, "退出（免流照常运行）", Quit);
+            Add(m, "退出并恢复普通网络", Quit);
         }
 
         static void Info(ContextMenuStrip m, string text) => m.Items.Add(new ToolStripMenuItem(text) { Enabled = false });
@@ -297,7 +354,7 @@ namespace NeuV6Free
         void OpenUpdate()
         {
             ShowWindow();
-            if (form.Current == PanelForm.Page.Panel) form.Navigate(Program.Panel + "#settings");
+            if (form.Current == PanelForm.Page.Panel) form.Navigate(Program.Panel + "#/settings/update");
         }
 
         /// <summary>第一次关窗口时提示一下：程序还在托盘里</summary>
@@ -306,10 +363,19 @@ namespace NeuV6Free
             using var k = Registry.CurrentUser.CreateSubKey(@"Software\neu-v6-free");
             if (k.GetValue("TrayHintShown") != null) return;
             k.SetValue("TrayHintShown", 1);
-            tray.ShowBalloonTip(5000, Program.Name, "还在右下角的托盘里运行（可能要点 ^ 展开）。免流和窗口开不开无关。", ToolTipIcon.Info);
+            tray.ShowBalloonTip(5000, Program.Name, "还在右下角的托盘里运行（可能要点 ^ 展开）。右键选择「退出并恢复普通网络」即可停止。", ToolTipIcon.Info);
         }
 
-        void Quit()
+        async void Quit()
+        {
+            if (quitting) return;
+            quitting = true;
+            busy = tray.Text = "正在恢复普通网络……";
+            if (sessionOpened) await AppSession("close");
+            FinishQuit();
+        }
+
+        void FinishQuit()
         {
             tray.Visible = false;
             if (form != null && !form.IsDisposed) form.Dispose();
@@ -365,14 +431,6 @@ namespace NeuV6Free
             else k.DeleteValue("neu-v6-free", false);
         }
 
-        /// <summary>第一次打开时默认开机自动打开，这样重启后托盘图标还在</summary>
-        static void FirstRunAutostart()
-        {
-            using var k = Registry.CurrentUser.CreateSubKey(@"Software\neu-v6-free");
-            if (k.GetValue("AutostartSet") != null) return;
-            SetAutostart(true);
-            k.SetValue("AutostartSet", 1);
-        }
     }
 
     class PanelForm : Form
@@ -637,6 +695,7 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
             // 面板打不开（sing-box 刚停）：先显示出错页，下一轮状态检查再换成该显示的页面
             core.NavigationCompleted += (s, e) =>
             {
+                if (e.IsSuccess && core.Source.StartsWith(Program.Panel, StringComparison.Ordinal)) app.ImportOnOpen = false;
                 if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled && Current != Page.Error)
                 {
                     Current = Page.Error;
@@ -678,7 +737,10 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
             if (!ready) { pending = st; return; }
             pending = null;
             Current = Wanted(st);
-            if (Current == Page.Panel) web.CoreWebView2.Navigate(Program.Panel);
+            if (Current == Page.Panel)
+            {
+                web.CoreWebView2.Navigate(Program.Panel + (app.ImportOnOpen ? "#/subs" : ""));
+            }
             else if (Current == Page.Status) web.CoreWebView2.Navigate(Program.Helper);
             else web.CoreWebView2.NavigateToString(ErrorPage);
         }

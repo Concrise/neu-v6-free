@@ -30,8 +30,6 @@
 
   /* 布局：左边菜单，右边内容 */
   .app { display: grid; grid-template-columns: 224px 1fr; min-height: 100vh; }
-  .app.bare { grid-template-columns: 1fr; }
-  .app.bare nav { display: none; }
   nav { background: var(--side); border-right: 1px solid var(--line); padding: 22px 12px 16px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
         display: flex; flex-direction: column; gap: 3px; }
   nav .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 16px; font-weight: 650; }
@@ -45,7 +43,6 @@
   nav .ver { padding: 6px 12px 0; font-size: 12px; color: var(--faint); }
   main { min-width: 0; padding: 32px 24px 64px; }
   .wrap { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
-  .wrap.narrow { max-width: 760px; }
   h1 { font-size: 26px; line-height: 1.3; font-weight: 700; letter-spacing: -.3px; margin: 0; }
   h2 { font-size: 17px; font-weight: 650; margin: 0; }
   .lead { color: var(--muted); margin: 4px 0 0; max-width: 820px; }
@@ -108,7 +105,7 @@
   .hint { font-size: 13px; color: var(--muted); }
   .hint.err, .err-msg { color: var(--bad); }
 
-  /* 选项：一组按钮选一个（线路、运行方式、去向） */
+  /* 选项：一组按钮选一个（线路、连接模式、去向） */
   .chips { display: flex; gap: 8px; flex-wrap: wrap; }
   .chip { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 7px 14px; border-radius: 10px; border: 2px solid var(--line);
           background: var(--panel); color: var(--text); font: inherit; cursor: pointer; text-align: left; max-width: 100%; }
@@ -117,26 +114,28 @@
   .chip .tt { display: flex; flex-direction: column; min-width: 0; }
   .chip .tt b { font-weight: 600; overflow-wrap: anywhere; }
   .chip .tt span { font-size: 12px; color: var(--muted); }
-  .pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-  .pick .chip { flex-direction: column; align-items: flex-start; gap: 4px; padding: 16px 18px; border-radius: 14px; min-height: 92px; }
-  .pick .chip b { font-size: 16px; font-weight: 650; }
-  .pick .chip span { font-size: 14px; color: var(--muted); }
   .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--sunken); flex-wrap: wrap; }
   .seg button { min-height: 34px; padding: 0 13px; border-radius: 8px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
   .seg button.on { background: var(--panel); color: var(--text); font-weight: 650; box-shadow: var(--lift); }
 
   /* 概览 */
   .hero { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
-  .hero .ring { width: 52px; height: 52px; border-radius: 999px; display: grid; place-items: center; background: var(--free-soft); flex: none; }
-  .hero .ring i { width: 18px; height: 18px; border-radius: 999px; background: var(--free); }
+  .hero .ring { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; background: var(--free-soft); flex: none; }
+  .hero .ring i { width: 12px; height: 12px; border-radius: 999px; background: var(--free); }
   .hero.warn .ring { background: var(--paid-soft); }
   .hero.warn .ring i { background: var(--paid); }
-  .hero .txt { flex: 1 1 280px; }
-  .hero h1 { font-size: 28px; line-height: 1.25; }
+  .hero .txt { flex: 1; }
+  .hero h1 { font-size: 22px; line-height: 1.25; }
   .hero .txt div { color: var(--muted); }
-  .hero-mode { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
   .hero-note { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+  .stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+  .stats .stat { min-width:0; gap:10px; }
+  .stats .k { align-items:center; color:var(--text); font-weight:550; font-size:14px; }
+  .stats .k svg { width:16px; height:16px; color:var(--faint); }
+  .stats .v { white-space:nowrap; }
+  .stats .s { overflow-wrap:anywhere; }
+  .week[hidden], .li[hidden] { display:none; }
+  .hero + .sec, .hero-note + .sec { margin-top:18px; }
   .stat { display: flex; flex-direction: column; gap: 6px; }
   .stat .k { font-size: 13px; color: var(--muted); display: flex; gap: 8px; }
   .stat .k span { flex-grow: 1; }
@@ -167,28 +166,16 @@
   .via { display: flex; align-items: center; gap: 10px; flex: 1 1 220px; min-width: 0; }
   .via b { font-weight: 600; overflow-wrap: anywhere; }
   .via .arrow { color: var(--faint); }
-  .tip { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 18px 20px; border-radius: 14px; border: 1px dashed var(--line); }
-  .tip > div { flex: 1 1 320px; }
-
-  /* 新手引导 */
-  .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-  .steps div { display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--muted); }
-  .steps i { height: 4px; border-radius: 2px; background: var(--line); }
-  .steps .done i { background: var(--accent); }
-  .steps .cur { color: var(--text); font-weight: 650; }
-  .lane { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .lane b { width: 128px; font-weight: 600; }
-  .lane i { flex: 1 1 160px; height: 8px; border-radius: 4px; }
-  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-  .facts div { display: flex; flex-direction: column; gap: 4px; }
-  .facts b { font-weight: 600; }
-  .facts span { font-size: 13px; color: var(--muted); }
-  .facts.boxed div { border-radius: 12px; padding: 14px; background: var(--sunken); }
-  .checks .li { padding: 10px 16px; border-top: 0; }
-  .dot { width: 24px; height: 24px; border-radius: 999px; display: grid; place-items: center; font-size: 13px; font-weight: 700; border: 2px solid var(--line); flex: none; }
-  .dot.ok { background: var(--free); border-color: var(--free); color: var(--panel); }
-  .dot.run { border-color: var(--accent); color: var(--accent); }
-  .dot.bad { background: var(--bad); border-color: var(--bad); color: var(--panel); }
+  .release { display:flex; align-items:center; gap:12px; padding:12px 16px; background:var(--accent); color:var(--on-accent); border-radius:12px; font-weight:600; }
+  .release span { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .release a { background:var(--panel); color:var(--accent); border:none; white-space:nowrap; }
+  nav a .n:not(:empty) { color:var(--on-accent); background:var(--accent); border-radius:6px; padding:1px 7px; }
+  .mode-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .mode-grid .opt { display:flex; flex-direction:column; padding:16px 18px; gap:6px; align-items:stretch; text-align:left; font:inherit; color:inherit; }
+  .mode-grid .opt b { display:flex; flex-wrap:wrap; align-items:center; gap:8px; justify-content:space-between; }
+  .mode-grid .opt .badge { white-space:nowrap; }
+  .mode-grid .opt .d { font-size:14px; }
+  @media (max-width:600px) { .mode-grid { grid-template-columns:1fr; } .release { font-size:14px; padding:10px 12px; } }
 
   /* 订阅 */
   .usage { height: 8px; border-radius: 4px; background: var(--sunken); overflow: hidden; }
@@ -229,10 +216,30 @@
     .app { grid-template-columns: 1fr; }
     nav { position: static; height: auto; flex-direction: row; flex-wrap: wrap; padding: 12px; border-right: 0; border-bottom: 1px solid var(--line); }
     nav .brand { width: 100%; padding-bottom: 8px; }
-    nav .space, nav .ver { display: none; }
+    nav .space, nav .ver, nav a[href="#/help"] { display: none; }
+    nav a { padding:0 9px; font-size:14px; gap:6px; }
+  }
+  @media (max-width: 650px) {
+    nav a { flex:1; justify-content:center; padding:0; font-size:13px; min-height:36px; white-space:nowrap; }
+    nav a svg.i, nav .n, .stats .k svg.i { display:none; }
+    .hero {gap:10px}
+    .split .li {gap:8px; padding:12px}
+    .split .li .main {flex:1 1 72px}
+    .split .via {flex:1 1 120px; gap:6px}
+    .split .arrow, .net:empty {display:none}
+    .split .net {min-width:0}
+    .hero h1 {font-size:19px}
+    .card.big {padding:16px}
+    .stats { gap:6px; }
+    .stats .stat {padding:12px 6px; text-align:center; border-radius:10px; }
+    .stats .stat .k {font-size:clamp(10px,3vw,13px); gap:0; }
+    .stats .stat .v {font-size:clamp(16px,5vw,26px)}
+    .stats .stat .v small {font-size:11px}
+    .stats .stat .s {font-size:11px}
+    .mode-grid .opt {padding:10px 12px}
+    .mode-grid .opt .d {font-size:13px}
     main { padding: 20px 16px 48px; }
     table { display: block; overflow-x: auto; }
-    .lane b { width: 100%; }
   }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
   .glossary { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
@@ -386,8 +393,8 @@ const ICON = {
 const icon = (k) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 // 菜单只有四项；实时连接、流量、日志、固定端口、常见问题从「设置 → 诊断」进，分组详情从「线路与规则」进
 const PAGES = [["home", "概览"], ["routes", "线路与规则"], ["subs", "订阅与节点"], ["settings", "设置"]];
-const SUBPAGES = { sites: "home", group: "routes", conn: "settings", traffic: "settings", ports: "settings", logs: "settings", help: "settings", welcome: "" };
-const OLD_PAGES = { groups: "routes", rules: "routes" };  // 以前的地址
+const SUBPAGES = { sites: "home", group: "routes", conn: "settings", traffic: "settings", ports: "settings", logs: "settings", help: "settings", servers: "home" };
+const OLD_PAGES = { welcome: "home", groups: "routes", rules: "routes" };  // 以前的地址
 
 function route() {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
@@ -415,8 +422,24 @@ function renderNav() {
     if (key === "settings" && helper.update?.available) n = "有更新";
     nav.append($(`<a href="#/${key}" class="${cur === key ? "on" : ""}"${cur === key ? ' aria-current="page"' : ""}>${icon(key)}${label}<span class="n">${n}</span></a>`));
   }
-  nav.append($(`<div class="space"></div>`), $(`<a href="#/welcome" class="${page === "welcome" ? "on" : ""}">${icon("help")}新手引导</a>`),
+  nav.append($(`<div class="space"></div>`), $(`<a href="#/help">${icon("help")}常见问题</a>`),
     $(`<div class="ver">${esc([helper.version && "版本 " + helper.version, version].filter(Boolean).join(" · "))}</div>`));
+}
+
+// 后台检查只更新提示，不重画表单，避免丢掉正在输入的内容。
+function renderRelease() {
+  const m = main();
+  m.querySelector(".release")?.remove();
+  if (!helper.update?.available || route().page === "settings") return;
+  m.prepend($(`<div class="release" role="status"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
+    <span>新版本 ${esc(helper.update.latest)} 可用</span><a class="btn small" href="#/settings/update">查看更新</a></div>`));
+}
+
+function syncRelease(v) {
+  if (!v || !main()) return;
+  const different = helper.update?.latest !== v.latest || helper.update?.available !== v.available;
+  helper.update = { latest: v.latest, available: v.available };
+  if (different) { renderNav(); renderRelease(); }
 }
 
 function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
@@ -425,121 +448,110 @@ function render() {
   stopTimer();
   if (logWs) { logWs.close(); logWs = null; }
   const { page, arg } = route();
-  document.querySelector(".app").classList.toggle("bare", page === "welcome");
   renderNav();
   const m = main();
   m.innerHTML = "";
-  m.classList.toggle("narrow", page === "welcome");
-  if (prof()?.pending && page !== "welcome") m.append(pendingBar());
+  renderRelease();
+  if (prof()?.pending) m.append(pendingBar());
   ({ home: renderHome, sites: () => renderSites(arg), routes: renderRoutes, group: () => renderGroup(arg), conn: renderConn, traffic: renderTraffic, ports: renderPorts,
-    help: renderHelp, subs: renderSubs, settings: renderSettings, logs: renderLogs, welcome: renderWelcome })[page]();
+    help: renderHelp, subs: renderSubs, settings: renderSettings, logs: renderLogs, servers: renderServers })[page]();
   window.scrollTo(0, 0);
 }
 
 // ---------- 概览 ----------
-/** 34px 的大数字：GB 或 MB */
-const bigSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(b >= 107374182400 ? 0 : 1)} <small>GB</small>` : `${Math.round(b / 1048576)} <small>MB</small>`;
+function bigSize(bytes = 0) {
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let i = 0;
+  while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
+  return `${bytes.toFixed(i === 0 || bytes >= 100 ? 0 : 1)} <small>${units[i]}</small>`;
+}
 
 function renderHome() {
   const m = main();
   const tunnel = meta.mode === "tunnel";
-  if (helper.update?.available) {
-    m.append($(`<div class="note bar"><span><b>有新版本 ${esc(helper.update.latest)}</b>：点一下就更新，不用管理员密码，订阅、设置和规则都保留。</span>
-      <a class="btn" href="#/settings">去更新</a></div>`));
-  }
   // 运行状态。暂停 = 停掉 sing-box，电脑回到普通网络；面板也会跟着打不开，去本地助手的状态页重新启用
-  const fb = helper.server_fallback;
+  const fb = tunnel && helper.server_fallback;
   const hero = $(`<section class="card big" aria-label="运行状态"><div class="hero ${fb ? "warn" : ""}"><div class="ring"><i></i></div>
-    <div class="txt"><h1>${fb ? "正在免流 · 离校模式" : "正在免流"}</h1><div>${fb ? "连不上你的服务器，原本经服务器的流量暂时直接连出去（计费）。"
-      : tunnel ? "有 IPv6 的网站走 IPv6，其余经你的服务器出去，都不计费。" : "有 IPv6 的网站走 IPv6，不计费；只有 IPv4 的照常计费。"}</div>
-      <div class="hero-mode"><span class="badge ${tunnel ? "b-free" : "b-mix"}">${tunnel ? "模式二 · 自带服务器" : "模式一 · 只省 IPv6"}</span>
-        <span class="hint">${tunnel ? "只有 IPv4 的网站也经你的服务器出去" : "不用服务器；没有自己的服务器用这个就够了"}</span><a class="small" href="#/settings">切换</a></div></div></div></section>`);
+    <div class="txt"><h1>${fb ? "临时直连" : "运行中"}</h1></div></div></section>`);
   if (helper.ok && helper.error !== "old") {
     const pause = $(`<button class="btn big">暂停</button>`);
     pause.onclick = async () => {
-      if (!confirm("暂停后 sing-box 停止，电脑回到普通的校园网（IPv4 计费）。这个窗口会显示状态页，在那里重新启用。确定？")) return;
+      if (!confirm("暂停免流并恢复原网络？")) return;
       try { await helperApi("/pause", { method: "POST" }); location.href = helperBase() + "/"; } catch (e) { toast("暂停失败：" + e.message); }
     };
     hero.querySelector(".hero").append(pause);
   }
   if (fb) {
     hero.append($(`<div class="hero-note">${esc(String(fb.since).replace("T", " "))} 起，原来选的是「${esc(dn(fb.previous))}」。能连上服务器后会自动切回；这期间有 IPv6 的网站照样免费。
-      在学校里也看到这个，多半是服务器挂了或流量用完了。</div>`));
+      IPv4 直连计费。</div>`));
   } else if (!helper.ok) {
     hero.append($(`<div class="hero-note">连不上本地助手（${esc(helperBase())}）：流量统计、规则和订阅管理暂时用不了，免流本身不受影响。${esc(helperHelp())}</div>`));
   }
   m.append(hero);
+  if (helper.client) modeSection(hero);
+  else hero.querySelector("h1").textContent = tunnel ? "自有服务器" : "IPv6 优先";
 
   if (helper.traffic) {
-    // 省下的分开算：走 IPv6 直连的（模式一、二都有）和经自己的服务器的（模式二）
-    const card = (cls, k, s) => `<a class="card stat ${cls}" href="#/sites/${{ free: "v6", srv: "server", paid: "v4" }[cls]}"><div class="k"><span>${k}</span><span class="more">看排名 ›</span></div><div class="v ${cls}">—</div><div class="s">${s}</div></a>`;
-    const stats = $(`<div class="sec" style="gap:16px"><div class="stats">
-      ${card("free", "本月走 IPv6 省下", "有 IPv6 的网站直接走 IPv6，不计费")}
-      ${tunnel ? card("srv", "本月经服务器省下", "只有 IPv4 的网站经你的服务器出去，不计费") : ""}
-      ${card("paid", "本月计费", "只有 IPv4、直接连出去的流量")}</div>
-      <div class="card stat week"><div class="k"><span>最近 7 天</span><a href="#/traffic">明细</a></div><div class="bars" role="img" aria-label="最近 7 天每天的流量：走 IPv6、经服务器、计费"></div>
-        <div class="legend"><span><i style="background:var(--free)"></i>IPv6</span>${tunnel ? `<span class="lg-srv"><i style="background:var(--accent)"></i>经服务器</span>` : ""}<span><i style="background:var(--paid)"></i>计费</span></div></div></div>`);
-    m.append(stats);
-    helperApi("/traffic").then((d) => {
-      const now = new Date(), pad = (n) => String(n).padStart(2, "0"), key = (t) => `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
-      const x = d.months[key(now).slice(0, 7)] || { v6: 0, server: {}, v4: 0 };
-      const srvMonth = srvSum(x);
-      if (!tunnel && srvMonth > 0) {
-        // 这个月中途从模式二换回了模式一：经服务器的那部分照样单独显示
-        stats.querySelector(".stat.paid").before($(card("srv", "本月经服务器省下", "这个月之前经服务器出去的流量")));
-        stats.querySelector(".legend span:first-child").after($(`<span><i style="background:var(--accent)"></i>经服务器</span>`));
-      }
-      stats.querySelector(".v.free").innerHTML = bigSize(x.v6);
-      const sv = stats.querySelector(".v.srv");
-      if (sv) sv.innerHTML = bigSize(srvMonth);
-      stats.querySelector(".v.paid").innerHTML = bigSize(x.v4);
-      const days = [];
-      for (let i = 6; i >= 0; i--) {
-        const t = new Date(now);
-        t.setDate(now.getDate() - i);
-        const y = d.days[key(t)] || {};
-        days.push([y.v6 || 0, srvSum(y), y.v4 || 0, key(t).slice(5)]);
-      }
-      const max = Math.max(1, ...days.map(([a, b, c]) => a + b + c));
-      if (max === 1) { stats.querySelector(".bars").outerHTML = `<div class="hint" style="height:64px;display:grid;place-items:center">还没有数据</div>`; return; }
-      const h = (v) => (v ? Math.max(2, Math.round(v / max * 60)) : 0);
-      stats.querySelector(".bars").innerHTML = days.map(([v6, sv, p, k]) =>
-        `<div title="${k}：走 IPv6 ${gb(v6)}B，经服务器 ${gb(sv)}B，计费 ${gb(p)}B"><i style="background:var(--paid);height:${h(p)}px"></i>`
-        + `<i style="background:var(--accent);height:${h(sv)}px"></i><i style="background:var(--free);height:${h(v6)}px"></i></div>`).join("");
-    }).catch(() => { });
+    // 省下的分开算：IPv6 直连的（模式一、二都有）和经自己的服务器的（模式二）
+    const card = (kind, cls, label) => `<a class="card stat ${cls}" href="#/sites/${kind}" aria-label="${label} · 网站排名">
+      <div class="k"><span>${label}</span>${icon("next")}</div><div class="v ${cls}">—</div></a>`;
+    const stats = $(`<section class="sec" aria-label="本月流量"><div class="row"><h2 class="grow">本月流量</h2><a class="small" href="#/traffic">流量明细</a></div>
+      <div class="stats">${card("v6", "free", "IPv6 免流")}${card("server", "srv", "服务器免流")}${card("v4", "paid", "计费流量")}</div></section>`);
+    const week = $(`<section class="card stat week"><div class="k"><span>近 7 天流量</span></div><div class="bars" role="img" aria-label="近 7 天流量"></div>
+      <div class="legend"><span><i style="background:var(--free)"></i>IPv6</span><span><i style="background:var(--accent)"></i>服务器</span><span><i style="background:var(--paid)"></i>计费</span></div></section>`);
+    m.append(stats, week);
+    let fetching = false;
+    const refresh = async () => {
+      if (fetching || document.hidden) return;
+      fetching = true;
+      try {
+        const d = await helperApi("/traffic");
+        const now = new Date(), pad = (n) => String(n).padStart(2, "0"), key = (t) => `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
+        const x = d.months[key(now).slice(0, 7)] || {};
+        stats.querySelector(".v.free").innerHTML = bigSize(x.v6);
+        stats.querySelector(".v.srv").innerHTML = bigSize(srvSum(x));
+        stats.querySelector(".v.paid").innerHTML = bigSize(x.v4);
+        const days = [];
+        for (let i = 6; i >= 0; i--) {
+          const t = new Date(now);
+          t.setDate(now.getDate() - i);
+          const y = d.days[key(t)] || {};
+          days.push([y.v6 || 0, srvSum(y), y.v4 || 0, key(t).slice(5)]);
+        }
+        const max = Math.max(1, ...days.map(([a, b, c]) => a + b + c));
+        week.hidden = max === 1;
+        if (week.hidden) return;
+        const h = (v) => (v ? Math.max(2, Math.round(v / max * 60)) : 0);
+        week.querySelector(".bars").innerHTML = days.map(([v6, sv, p, k]) =>
+          `<div title="${k}：IPv6 ${gb(v6)}B，经服务器 ${gb(sv)}B，计费 ${gb(p)}B"><i style="background:var(--paid);height:${h(p)}px"></i>`
+          + `<i style="background:var(--accent);height:${h(sv)}px"></i><i style="background:var(--free);height:${h(v6)}px"></i></div>`).join("");
+      } catch { stats.querySelectorAll(".v").forEach(el => { el.textContent = "—"; }); }
+      finally { fetching = false; }
+    };
+    refresh();
+    timer = setInterval(refresh, 5000);
   }
 
-  // 现在怎么走：三类网站各走哪里，右边是连通测试的结果
-  const now = $(`<section class="list" aria-labelledby="now-h"><div class="li"><h2 id="now-h" class="grow">现在怎么走</h2></div></section>`);
+  const now = $(`<section class="list split" aria-labelledby="now-h"><div class="li"><h2 id="now-h" class="grow">分流状态</h2></div></section>`);
   if (meta.clash_modes) now.firstElementChild.append(modeSwitch());
-  const testBtn = $(`<button class="btn small" title="真的去连几个网站，看每一类通不通、多快">测试连通</button>`);
+  const testBtn = $(`<button class="btn small" title="连接测试与延迟">连接测试</button>`);
   testBtn.onclick = () => netTest(now);
   now.firstElementChild.append(testBtn);
   now.append($(`<div class="li net-sum" hidden><span class="hint"></span></div>`));
   const mode = (clashMode || "Rule").toLowerCase();
-  if (mode !== "rule") {
-    now.append($(`<div class="li"><span class="hint">${mode === "global" ? "现在是「全部走代理」：所有网站都走「国外网站」的选择，国内网站也绕出去。"
-      : "现在是「全部直连」：所有网站都直接连，有 IPv6 走 IPv6，没有的走 IPv4（计费）。"}平时选「智能分流」。</span></div>`));
-  }
-  const row = (what, hint, via, badge, key) => now.append($(`<div class="li"><div class="main"><div class="t">${what}</div><div class="d">${hint}</div></div>
+  const row = (what, via, badge, key) => now.append($(`<div class="li"><div class="main"><div class="t">${what}</div></div>
     <div class="via"><span class="arrow" aria-hidden="true">→</span><b>${esc(via)}</b>${badge}</div><span class="net" data-net="${key}">${netHtml(key)}</span><a href="#/routes" class="small">修改</a></div>`));
-  row("有 IPv6 的国内网站", "B 站、淘宝、知乎等，自动识别", "直连 IPv6", `<span class="badge b-free">免费</span>`, "v6");
-  if (proxies["国内仅 v4 网站"]) row("只有 IPv4 的国内网站", "还没有 IPv6 的国内网站", dn(proxies["国内仅 v4 网站"].now), costBadge("国内仅 v4 网站"), "v4");
-  else row("只有 IPv4 的国内网站", "没有服务器时只能直接连", "直连 IPv4", `<span class="badge b-paid">计费</span>`, "v4");
-  if (proxies["国外网站"]) row("国外网站", "Google、GitHub、YouTube……", dn(proxies["国外网站"].now), costBadge("国外网站"), "abroad");
-  if (tunnel && meta.entry && proxies[meta.entry]) row("免流服务器", "上面「经服务器」的都从它出去", dn(proxies[meta.entry].now), costBadge(meta.entry), "server");
-  m.append(now);
-  // 打开概览就测一次；半分钟内回来只显示上次的结果
-  if (Date.now() - netAt > 30000) netTest(now); else netSummary(now);
-
-  const p = prof();
-  const noSubs = p ? !p.subscriptions.length && !p.nodes.length : !meta.subscriptions?.length;
-  if (helper.client && noSubs && !tunnel) {
-    m.append($(`<div class="tip"><div><b>还没加订阅：国外网站现在打不开。</b><div class="hint">有机场订阅的话，加进来就能用；只想省 IPv6 流量就不用管。</div></div>
-      <a class="btn" href="#/subs">加订阅</a></div>`));
+  if (mode === "global") {
+    row("全部流量", dn(proxies["国外网站"]?.now || "国外网站"), costBadge("国外网站"), "abroad");
+  } else {
+    row("IPv6 网站", "直连 IPv6", '<span class="badge b-free">免费</span>', "v6");
+    if (mode === "rule" && proxies["国内仅 v4 网站"]) row("IPv4 网站", dn(proxies["国内仅 v4 网站"].now), costBadge("国内仅 v4 网站"), "v4");
+    else row("IPv4 网站", "直连 IPv4", '<span class="badge b-paid">计费</span>', "v4");
+    if (mode === "rule" && proxies["国外网站"]) row("国外网站", dn(proxies["国外网站"].now), costBadge("国外网站"), "abroad");
   }
-  m.append($(`<div class="tip"><div><b>某个网站打不开、太慢，或者被当成海外用户？</b><div class="hint">把网址粘到「线路与规则」，选它走哪里，一两秒后生效。</div></div>
-    <a class="btn" href="#/routes">去改</a></div>`));
+  if (mode !== "direct" && tunnel && meta.entry && proxies[meta.entry]) row("服务器入口", dn(proxies[meta.entry].now), costBadge(meta.entry), "server");
+  m.insertBefore(now, m.querySelector(".week"));
+  if (netAt) netSummary(now);
 }
 
 // ---------- 连通测试 ----------
@@ -573,9 +585,9 @@ function netSummary(box) {
   if (!keys.length || keys.some((k) => net[k] === undefined || net[k] === "…")) { sum.hidden = true; return; }
   const bad = keys.filter((k) => !net[k]);
   const at = new Date(netAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-  sum.querySelector(".hint").textContent = !bad.length ? `${at} 测试：都能连上。`
-    : bad.length === keys.length ? `${at} 测试：全部连不上。电脑可能没联网（网线、Wi-Fi、校园网登录），或者 sing-box 出了问题：在上面点「暂停」，看普通网络通不通。`
-    : `${at} 测试：${bad.map((k) => NET_NAMES[k]).join("、")}连不上。` + (bad.includes("abroad") && !bad.includes("server") ? "去「订阅与节点」看看节点能不能用。" : bad.includes("server") ? "免流服务器可能挂了或流量用完了。" : "");
+  sum.querySelector(".hint").textContent = !bad.length ? `${at}  · 连接正常`
+    : bad.length === keys.length ? `${at}  · 连接失败。请暂停后检查校园网连接。`
+    : `${at} 测试：${bad.map((k) => NET_NAMES[k]).join("、")}连不上。` + (bad.includes("abroad") && !bad.includes("server") ? "请检查订阅节点。" : bad.includes("server") ? "请检查服务器状态和剩余流量。" : "");
   sum.querySelector(".hint").classList.toggle("d-bad", bad.length > 0);
   sum.hidden = false;
 }
@@ -600,163 +612,6 @@ async function netTest(box) {
   netSummary(box);
 }
 
-// ---------- 新手引导 ----------
-// 第一次打开、还没加过订阅、节点和服务器时自动出现；以后从菜单底部的「新手引导」再打开
-let wiz = null;
-const WELCOMED = "neu-welcomed";
-function markWelcomed() { try { localStorage.setItem(WELCOMED, "1"); } catch { } }
-function shouldWelcome() {
-  try { if (localStorage.getItem(WELCOMED) === "1") return false; } catch { return false; }
-  if (!helper.client || !client || meta.mode === "tunnel" || meta.subscriptions?.length) return false;
-  const p = prof();
-  return !p || (!p.subscriptions.length && !p.nodes.length && !Object.keys(p.settings.entry_servers || {}).length);
-}
-
-function renderWelcome() {
-  const m = main();
-  const w = (wiz ||= { step: 1, choice: "sub", text: "", found: null, err: "", phase: 0, result: null });
-  const redraw = () => { if (route().page === "welcome") { m.innerHTML = ""; renderWelcome(); } };
-  const go = (n) => { w.step = n; w.err = ""; redraw(); };
-  const top = $(`<div class="row"><span class="logo">v6</span><b class="grow">校园网 v6 免流</b><button class="btn link">跳过，直接进入面板</button></div>`);
-  top.querySelector("button").onclick = () => { markWelcomed(); wiz = null; location.hash = "#/home"; };
-  const names = ["认识一下", "你有什么", "填一下", "应用"];
-  const steps = $(`<div class="steps" aria-label="第 ${w.step} 步，共 4 步">${names.map((n, i) =>
-    `<div class="${i < w.step ? "done" : ""} ${i + 1 === w.step ? "cur" : ""}"><i></i>${i + 1} · ${n}</div>`).join("")}</div>`);
-  const body = $(`<div class="sec" style="gap:18px"></div>`);
-  const foot = $(`<div class="row" style="border-top:1px solid var(--line);padding-top:18px"></div>`);
-  const card = $(`<div class="card big sec" style="gap:22px;padding:32px 32px 24px"></div>`);
-  card.append(body, foot);
-  m.append(top, steps, card, $(`<p class="hint" style="text-align:center;margin:0">这个引导只在第一次打开时出现；以后点菜单底部的「新手引导」能再打开。</p>`));
-  const title = (h, p) => body.append($(`<div><h1>${h}</h1><p class="lead">${p}</p></div>`));
-  const button = (label, cls, fn) => { const b = $(`<button class="btn big ${cls}">${label}</button>`); b.onclick = fn; return b; };
-  const tips = () => body.append($(`<div class="facts boxed"><div><b>平时只看「概览」</b><span>在不在免流、这个月省了多少，一眼看到</span></div>
-    <div><b>网站打不开？</b><span>到「线路与规则」粘贴网址，选它走哪里</span></div>
-    <div><b>离开学校时</b><span>连不上服务器会自动改走直连，回来自动切回</span></div></div>`));
-  const enter = () => { markWelcomed(); wiz = null; location.hash = "#/home"; location.reload(); };
-
-  if (w.step === 1) {
-    title("你的电脑已经在省流了", "校园网的 IPv6 流量不计费，IPv4 计费。装好以后，能走 IPv6 的流量都自动走 IPv6，你什么都不用做。");
-    body.append($(`<div class="card sec" style="background:var(--sunken)">
-      <div class="lane"><b>有 IPv6 的网站</b><i style="background:var(--free)"></i><span class="badge b-free">走 IPv6 · 免费</span></div>
-      <div class="lane"><b>只有 IPv4 的网站</b><i style="background:var(--paid)"></i><span class="badge b-paid">走 IPv4 · 计费</span></div>
-      <p class="hint" style="margin:0">国内大部分大网站（B 站、淘宝、知乎……）都有 IPv6。想让只有 IPv4 的网站也免费，需要一台自己的服务器，下一步可以选。</p></div>`),
-    $(`<div class="facts"><div><b>装好就生效</b><span>开机自动运行，不用每次打开</span></div>
-      <div><b>出问题自动让路</b><span>上不了网时自动暂停，回到普通网络</span></div>
-      <div><b>随时能关</b><span>概览页一个按钮暂停，再点一下恢复</span></div></div>`));
-  }
-
-  if (w.step === 2) {
-    title("你手上有什么？", "没有自己的服务器，选前两个（模式一）就够了。以后随时能在「设置 → 运行方式」里改。");
-    const list = $(`<div class="sec" role="radiogroup" aria-label="你手上有什么"></div>`);
-    for (const [id, t, d, tag] of [["none", "什么都没有", "只省有 IPv6 的那部分。国外网站打不开。", "模式一"],
-      ["sub", "机场订阅", "还能上国外网站。粘贴一个订阅链接就行。", "模式一 + 订阅"],
-      ["server", "自己的服务器（有 IPv6 的 VPS）", "只有 IPv4 的网站也免费，国外网站也走它。要先在服务器上运行一次部署脚本。", "模式二"]]) {
-      const b = $(`<button type="button" role="radio" aria-checked="${w.choice === id}" class="chip ${w.choice === id ? "on" : ""}" style="width:100%;padding:14px 20px">
-        <span class="tt"><b style="font-size:16px">${t}<span class="badge b-muted" style="margin-left:8px;vertical-align:2px">${tag}</span></b><span style="font-size:14px">${d}</span></span></button>`);
-      b.onclick = () => { if (w.choice !== id) { w.choice = id; w.found = null; w.text = ""; } redraw(); };
-      list.append(b);
-    }
-    body.append(list);
-  }
-
-  if (w.step === 3) {
-    if (w.choice === "none") title("不用填任何东西", "现在的设置就是「只省 IPv6」。以后有了订阅或服务器，到「订阅与节点」加进来就行，不用重装。");
-    else {
-      const sub = w.choice === "sub";
-      title(sub ? "粘贴订阅链接" : "粘贴服务器脚本的输出", sub ? "在机场的网站上找「复制订阅」或「Clash 订阅」，链接一般以 https:// 开头。只保存在这台电脑上。"
-        : `在服务器上运行一次 <span class="mono">bash setup.sh</span>，把最后输出的那一整段复制到这里。`);
-      const input = sub ? $(`<input type="url" id="wz-in" class="big grow" placeholder="https://…">`)
-        : $(`<textarea id="wz-in" rows="6" class="mono" style="width:100%" placeholder="entry_servers: …"></textarea>`);
-      input.value = w.text;
-      input.oninput = () => { w.text = input.value; };
-      const read = $(`<button class="btn big">${sub ? "读取" : "识别"}</button>`);
-      read.onclick = async () => {
-        read.disabled = true;
-        read.textContent = sub ? "下载中……" : "识别中……";
-        w.err = ""; w.found = null;
-        try {
-          if (sub) {
-            const s = { id: rid(), name: "", url: w.text.trim(), enabled: true };
-            if (!/^https?:\/\//i.test(s.url)) throw new Error("请填 http:// 或 https:// 开头的订阅链接");
-            await fetchSub(s);
-            w.found = { sub: s, title: `读到 ${s.proxies.length} 个节点（${s.name}）`, more: "国外网站默认「自动选最快」，以后可以在「线路与规则」里改。" };
-          } else {
-            const r = (await lib()).parseSubscription(w.text);
-            const srv = r.settings?.entry_servers;
-            if (!srv) throw new Error(r.proxies.length ? "认出了节点，但没有服务器的 IPv6 地址：请粘贴 setup.sh 最后输出的那一整段" : (r.errors[0] || "没有认出内容"));
-            w.found = { nodes: r.proxies, settings: r.settings, title: `认出 ${Object.keys(srv).length} 台服务器：${Object.values(srv).map((x) => x.label).join("、")}`,
-              more: `${r.proxies.length} 种连接方式。电脑用 IPv6 连过去，服务器再用 IPv4 访问网站。` };
-          }
-        } catch (e) { w.err = e.message; }
-        redraw();
-      };
-      body.append($(`<label for="wz-in" style="font-weight:600;font-size:14px;margin-bottom:-10px">${sub ? "订阅链接" : "脚本输出"}</label>`));
-      if (sub) { const r = $(`<div class="row"></div>`); r.append(input, read); body.append(r); }
-      else { body.append(input); const r = $(`<div class="row"></div>`); r.append(read); body.append(r); }
-      if (w.found) body.append($(`<div class="note" style="background:var(--free-soft);border-color:transparent"><b style="color:var(--free)">${esc(w.found.title)}</b><div class="hint">${esc(w.found.more)}</div></div>`));
-      if (w.err) body.append($(`<div class="note err">${esc(w.err)}</div>`));
-    }
-  }
-
-  if (w.step === 4) {
-    const r = w.result;
-    if (w.choice === "none") title("好了，可以用了", "以后打开这个窗口，看到的就是概览页。");
-    else {
-      title(r?.ok ? "好了，可以用了" : r ? "没有应用成功" : "正在应用",
-        r?.ok ? "以后打开这个窗口，看到的就是概览页。" : r ? "原来的配置没动，网络不受影响。" : "新配置上不了网会自动换回原来的，不用担心把网弄断。");
-      const items = [["保存设置", "已保存"], ["生成配置、重启 sing-box", "网络断开了几秒"], ["检查能不能上网", r?.fallback ? "连不上服务器，暂时改走直连" : "经 sing-box 正常"]];
-      const list = $(`<div class="list checks" style="padding:6px 0"></div>`);
-      items.forEach(([name, ok], i) => {
-        const done = r?.ok || i < w.phase, run = !r && (i === w.phase || (w.phase === 1 && i === 2)), bad = r && !r.ok && i === w.phase;
-        list.append($(`<div class="li"><span class="dot ${done ? "ok" : run ? "run" : bad ? "bad" : ""}">${done ? "✓" : bad ? "!" : run ? "…" : ""}</span>
-          <span class="grow">${name}</span><span class="hint">${done ? ok : bad ? "没通过" : run ? "进行中…" : "等待"}</span></div>`));
-      });
-      body.append(list);
-      if (r && !r.ok) body.append($(`<div class="note err">${esc(r.err)}</div>`));
-      if (r?.warnings?.length) body.append($(`<div class="note warn small">生成时的提示：${esc(r.warnings.join("；"))}</div>`));
-    }
-    if (w.choice === "none" || r?.ok) tips();
-  }
-
-  const busy = w.step === 4 && w.choice !== "none" && !w.result;
-  if (w.step > 1 && !busy && !(w.step === 4 && (w.choice === "none" || w.result?.ok))) foot.append(button("上一步", "ghost", () => go(w.step - 1)));
-  foot.append($(`<span class="grow hint">${w.step < 3 ? `第 ${w.step} 步，共 4 步` : w.step === 3 && w.choice !== "none" ? "应用时网络会断开几秒" : ""}</span>`));
-  if (w.step < 3) foot.append(button("下一步", "primary", () => go(w.step + 1)));
-  if (w.step === 3) {
-    const b = button(w.choice === "none" ? "完成" : "应用", "primary", () => { go(4); if (w.choice !== "none") wizApply(redraw); });
-    if (w.choice !== "none" && !w.found) b.disabled = true;
-    foot.append(b);
-  }
-  if (w.step === 4 && (w.choice === "none" || w.result?.ok)) foot.append(button("进入面板", "primary", enter));
-  if (w.step === 4 && w.result && !w.result.ok) foot.append(button("再试一次", "primary", () => wizApply(redraw)));
-}
-
-/** 引导最后一步：把订阅或服务器加进面板的设置，生成配置交给本地助手安装（不通自动换回） */
-async function wizApply(redraw) {
-  const w = wiz;
-  w.phase = 0; w.result = null; redraw();
-  try {
-    if (!client.profile) client.profile = { version: 1, settings: {}, subscriptions: [], nodes: [] };
-    const p = prof();
-    if (w.choice === "sub") {
-      if (!p.subscriptions.some((x) => x.url === w.found.sub.url)) p.subscriptions.push(w.found.sub);
-    } else {
-      const names = new Set(p.nodes.map((x) => x.name));
-      p.nodes.push(...w.found.nodes.filter((x) => !names.has(x.name)));
-      p.settings.entry_servers = { ...(p.settings.entry_servers || {}), ...w.found.settings.entry_servers };
-      if (w.found.settings.entry_default) p.settings.entry_default = w.found.settings.entry_default;
-    }
-    p.pending = true;
-    await saveProfile();
-    w.phase = 1; redraw();
-    const r = await applyClient();
-    w.phase = 3;
-    w.result = { ok: true, warnings: r.warnings, fallback: r.server_fallback };
-    markWelcomed();
-  } catch (e) { w.result = { ok: false, err: e.message }; }
-  redraw();
-}
-
 // ---------- 线路与规则 ----------
 // 一页管所有「走哪里」：最上面按网址加规则，然后是主要线路、按应用的例外分组、已有的规则
 const BASE_TITLES = { "国外网站": "国外网站", "国内仅 v4 网站": "只有 IPv4 的国内网站", "免流服务器": "免流服务器" };
@@ -765,14 +620,14 @@ let routesAll = false;
 
 function renderRoutes() {
   const m = main();
-  m.append(head("线路与规则", "决定每类网站从哪儿出去。改了立即生效、自动保存，不用点「应用」。"));
+  m.append(head("线路与规则", "更改自动保存，即时生效。"));
   m.append(addRuleCard());
 
   const rank = (g) => (BASE_ORDER.includes(g.name) ? BASE_ORDER.indexOf(g.name) : 9);
   const base = meta.groups.filter((g) => g.kind === "base" && proxies[g.name]).sort((a, b) => rank(a) - rank(b));
   if (base.length) {
     const sec = $(`<section class="sec" aria-labelledby="base-h"><div class="sec-head"><div><h2 id="base-h">主要线路</h2>
-      <p>管大部分流量。下面「按应用」里没单独设置的，都听这里的。</p></div></div></section>`);
+      <p>适用于未单独指定线路的流量。</p></div></div></section>`);
     for (const g of base) sec.append(lineCard(g));
     m.append(sec);
   }
@@ -781,8 +636,8 @@ function renderRoutes() {
   if (svc.length) {
     const changedFromDefault = (g) => g.default && g.default !== proxies[g.name].now;
     const shown = routesAll ? svc : svc.filter((g, i) => i < 8 || changedFromDefault(g));
-    const sec = $(`<section class="sec" aria-labelledby="app-h"><div class="sec-head"><div><h2 id="app-h">按应用单独设置</h2>
-      <p>比如 AI 固定用美国节点、Steam 下载走直连。一般不用动。</p></div></div><div class="list"></div></section>`);
+    const sec = $(`<section class="sec" aria-labelledby="app-h"><div class="sec-head"><div><h2 id="app-h">应用分流</h2>
+      </div></div><div class="list"></div></section>`);
     if (svc.length > 8) {
       const t = $(`<button class="btn">${routesAll ? "收起" : `显示全部 ${svc.length} 个`}</button>`);
       t.onclick = () => { routesAll = !routesAll; render(); };
@@ -793,7 +648,7 @@ function renderRoutes() {
       const li = $(`<div class="li"><div class="main"><a class="t" href="#/group/${encodeURIComponent(g.name)}" style="color:var(--text)">${esc(dn(g.name))}</a>
         <div class="d clamp" title="${esc(g.desc)}">${esc(g.desc)}</div></div><div class="row sel" style="flex:0 1 320px;flex-wrap:nowrap"></div></div>`);
       const sel = groupSelect(g.name, "grow");
-      sel.setAttribute("aria-label", `${dn(g.name)} 走哪里`);
+      sel.setAttribute("aria-label", `${dn(g.name)} 线路`);
       sel.style.minWidth = "0";
       li.querySelector(".sel").append(sel, $(costBadge(g.name)));
       if (changedFromDefault(g)) {
@@ -828,7 +683,7 @@ function lineCard(g) {
     }
     card.append(chips);
   } else {
-    const r = $(`<div class="row" style="flex-wrap:nowrap"><span class="small muted" style="white-space:nowrap">现在走</span></div>`);
+    const r = $(`<div class="row" style="flex-wrap:nowrap"><span class="small muted" style="white-space:nowrap">当前线路</span></div>`);
     const sel = groupSelect(g.name, "grow");
     sel.setAttribute("aria-label", dn(g.name));
     sel.style.minWidth = "0";
@@ -848,7 +703,7 @@ function renderGroup(name) {
   const g = meta.groups.find((x) => x.name === name);
   const p = proxies[name];
   if (!g || !p) { m.append($(`<div class="note err">没有这个分组：${esc(name)}（配置和面板版本不一致？）</div>`)); return; }
-  const bar = $(`<div class="row"><span>现在走：<b>${esc(dn(p.now))}</b></span>${costBadge(name)}<span class="grow"></span></div>`);
+  const bar = $(`<div class="row"><span>当前线路：<b>${esc(dn(p.now))}</b></span>${costBadge(name)}<span class="grow"></span></div>`);
   const test = $(`<button class="btn">测延迟</button>`);
   test.onclick = () => testAll(p.all, () => renderGroup(name));
   bar.append(test);
@@ -944,11 +799,11 @@ async function saveRule(rule) {
 }
 
 // 按网址加一条规则：常用的几个去向做成按钮，其余的在下拉框里
-const QUICK_TARGETS = [["direct", "直连"], ["server", "经服务器"], ["abroad", "走国外线路"], ["reject", "拦截"]];
+const QUICK_TARGETS = [["direct", "直连"], ["server", "经服务器"], ["abroad", "国外线路"], ["reject", "拦截"]];
 let ruleTarget = "direct", ruleDraft = "";
 
 function addRuleCard() {
-  const card = $(`<section class="card big sec" aria-labelledby="add-h"><h2 id="add-h">这个网站走哪里？</h2></section>`);
+  const card = $(`<section class="card big sec" aria-labelledby="add-h"><h2 id="add-h">网站规则</h2></section>`);
   if (!meta.user_targets?.length) {
     card.append($(`<p class="hint" style="margin:0">这份配置没有开「我的规则」${meta.platform === "android" || meta.platform === "ios" ? "（手机上不支持）" : "（生成时设了 user_rules: false）"}。
       想加规则可以在配置文件里写 <span class="mono">custom_rules</span>，重新生成后导入。</p>`));
@@ -985,7 +840,7 @@ function addRuleCard() {
   const hint = $(`<div class="hint"></div>`);
   const opts = $(`<div class="row"></div>`);
   opts.append(type, note, add);
-  card.append(val, chips, hint, opts, $(`<div class="hint">不知道网址？<a href="#/conn">从正在连接的网站里找</a>，点「改规则」。</div>`));
+  card.append(val, chips, hint, opts, $(`<div class="hint"><a href="#/conn">从实时连接添加</a></div>`));
   const current = () => { const t = type.value === "auto" ? detectType(val.value) : type.value; return { type: t, value: cleanValue(t, val.value) }; };
   const preview = () => {
     hint.classList.remove("err");
@@ -1047,7 +902,7 @@ function rulesSection() {
           <div class="row tg" style="flex:0 1 260px;flex-wrap:nowrap"><span class="muted" aria-hidden="true">→</span></div>
           <button class="btn small ghost del" aria-label="删除 ${esc(r.value)}">删除</button></div>`);
         const s = targetSelect(r.target);
-        s.setAttribute("aria-label", `${r.value} 走哪里`);
+        s.setAttribute("aria-label", `${r.value} 线路`);
         s.style.minWidth = "0";
         s.classList.add("grow");
         s.onchange = async () => {
@@ -1114,7 +969,7 @@ function ruleText(c) {
 
 function renderConn() {
   const m = main();
-  m.append($(`<div><a class="back" href="#/settings">← 设置</a><h1>实时连接</h1><p class="lead">每 2 秒刷新（鼠标停在表格上时暂停）。「实际出口」是这条连接最后从哪出去的；走得不对就点「改规则」，以后同样的连接都按新规则走。</p></div>`));
+  m.append($(`<div><a class="back" href="#/settings">← 设置</a><h1>实时连接</h1><p class="lead">每 2 秒刷新，鼠标悬停时暂停。</p></div>`));
   const bar = $(`<div class="row" style="margin-bottom:12px"></div>`);
   const filter = $(`<input type="search" placeholder="搜索：域名、程序、分组，如 微信" class="grow">`);
   const paidOnly = $(`<label class="row small" style="gap:4px"><input type="checkbox"> 只看计费的</label>`);
@@ -1122,7 +977,7 @@ function renderConn() {
   const stat = $(`<span class="badge b-muted"></span>`);
   bar.append(filter, paidOnly, pause, stat);
   m.append(bar);
-  const table = $(`<table><thead><tr><th>目标</th><th>程序</th><th>为什么走这条</th><th>实际出口</th><th class="num">流量</th><th></th></tr></thead><tbody></tbody></table>`);
+  const table = $(`<table><thead><tr><th>目标</th><th>程序</th><th>匹配规则</th><th>实际出口</th><th class="num">流量</th><th></th></tr></thead><tbody></tbody></table>`);
   m.append(table);
   m.append($(`<p class="hint">纯 IPv6 目标可显示网络服务商和 ASN，不能据此确定具体网站。数据来自 <a href="https://www.team-cymru.com/ip-asn-mapping" target="_blank" rel="noopener">Team Cymru</a>，查询只包含 IPv6 网络前缀。</p>`));
   // 鼠标停在表格上时不重画：否则每 2 秒换一遍行，点「改规则」会点空
@@ -1181,9 +1036,9 @@ function ruleFromConn(c, all) {
   const pick = choices.length > 2 && choices[0].type === "domain_suffix" ? Math.min(choices.filter((x) => x.type === "domain_suffix").length - 1, 1) : 0;
   const bg = $(`<div class="modal-bg"><div class="modal"><h3>改规则</h3>
     <p class="small muted">现在：${esc(ruleText(c))}，从「${esc(c.chains[0])}」出去。</p>
-    <div class="field"><div class="lbl">匹配什么</div><div class="choices">${choices.map((x, i) =>
+    <div class="field"><div class="lbl">匹配条件</div><div class="choices">${choices.map((x, i) =>
       `<label class="choice"><input type="radio" name="ch" value="${i}" ${i === pick ? "checked" : ""}><span>${esc(x.label)}</span></label>`).join("")}</div></div>
-    <div class="field"><div class="lbl">改为走</div><div class="tsel"></div><div class="small muted tdesc" style="margin-top:4px"></div></div>
+    <div class="field"><div class="lbl">目标线路</div><div class="tsel"></div><div class="small muted tdesc" style="margin-top:4px"></div></div>
     ${overlaps.length ? `<div class="note warn small">它现在命中你已有的规则：${overlaps.map((r) => `${esc(r.value)} → ${esc(targetName(r.target))}`).join("、")}。
       保存时会把这些一起删掉，免得它们抢先匹配。</div>` : ""}
     <label class="choice small"><input type="checkbox" class="kill" checked><span>断开现有的相关连接，让它们马上按新规则重连</span></label>
@@ -1235,7 +1090,7 @@ const srvSum = (b) => Object.values(b.server || {}).reduce((x, y) => x + y, 0);
 
 // ---------- 网站流量排名 ----------
 function renderSites(kind) {
-  const types = { v6: ["走 IPv6 省下", "--free"], server: ["经服务器省下", "--accent"], v4: ["计费流量", "--paid"] };
+  const types = { v6: ["IPv6 免流", "--free"], server: ["服务器免流", "--accent"], v4: ["计费流量", "--paid"] };
   const m = main(), type = types[kind];
   if (!type) { m.append(head("网站流量排名", "请从概览中的流量卡片进入。", ["home", "概览"])); return; }
   m.append(head(type[0] + " · 网站排名", "按主域名合并，上下行合计；没有域名的连接显示目标 IP。占比以该类当月总流量计算。", ["home", "概览"]));
@@ -1281,8 +1136,7 @@ function renderSites(kind) {
 
 function renderTraffic() {
   const m = main();
-  m.append($(`<div><a class="back" href="#/settings">← 设置</a><h1>流量明细</h1><p class="lead">按每条连接的实际出口记账，每秒更新，只统计这台电脑。
-    <b>省下的</b> = 本来要走校园网 IPv4 计费、现在免费走掉的流量（上下行合计）。</p></div>`));
+  m.append($(`<div><a class="back" href="#/settings">← 设置</a><h1>流量明细</h1><p class="lead">本机上传与下载合计，按实际出口分类。</p></div>`));
   if (!helper.traffic) {
     m.append($(`<div class="note warn">${helper.ok ? "本地助手是旧版，没有流量统计；" : "连不上本地助手。"}${esc(helperHelp())}</div>`));
     return;
@@ -1303,15 +1157,14 @@ function renderTraffic() {
       return `<tr><td>${k}</td><td class="num">${gb(y.v6)}</td><td class="num">${gb(s)}</td><td class="num"><b>${gb(y.v6 + s)}</b></td><td class="num">${gb(y.v4)}</td></tr>`;
     }).join("");
     box.innerHTML = `<div class="row" style="margin-bottom:10px"><b>本月（${mk}）</b><span class="badge ${d.live.ok ? "b-free" : "b-paid"}">${d.live.ok ? "实时" : "sing-box 未连接"}</span></div>
-      <div class="cards">
-        ${card("d-ok", "v6 直连 · 省下", gb(x.v6), `今天 ${gb(day ? day.v6 : 0)} · 现在 ${rateFmt(r.v6)}`)}
-        ${meta.mode === "tunnel" ? card("d-ok", "经服务器免流 · 省下", gb(srv), `= 服务器的出站消耗：${srvList}<br>今天 ${gb(srvDay)} · 现在 ${rateFmt(srvSum(r))}`) : ""}
-        ${card("d-ok", "合计省下", gb(x.v6 + srv), `今天 ${gb((day ? day.v6 : 0) + srvDay)}`)}
-        ${card("d-mid", "校园网 v4 · 计费", gb(x.v4), `今天 ${gb(day ? day.v4 : 0)} · 现在 ${rateFmt(r.v4)}`)}
+      <div class="stats">
+        ${card("free", "IPv6 免流", bigSize(x.v6), `今天 ${gb(day ? day.v6 : 0)} · 现在 ${rateFmt(r.v6)}`)}
+        ${card("srv", "服务器免流", bigSize(srv), `今天 ${gb(srvDay)} · 现在 ${rateFmt(srvSum(r))}`)}
+        ${card("paid", "计费流量", bigSize(x.v4), `今天 ${gb(day ? day.v4 : 0)} · 现在 ${rateFmt(r.v4)}`)}
       </div>
-      <p class="small muted">另有校内 / 局域网 ${gb(x.lan)}（不计费）${x.other ? `，看不出 v4 还是 v6 的直连 ${gb(x.other)}` : ""}。「直连（v6 优先）」按 v6 计；
-      经服务器的不含协议开销，比服务器那边的统计略少。统计自 ${esc(d.since.slice(0, 16).replace("T", " "))}。</p>
-      <h2>按月</h2><table><thead><tr><th>月份</th><th class="num">v6 直连</th><th class="num">经服务器</th><th class="num">合计省下</th><th class="num">v4 计费</th></tr></thead><tbody>${rows}</tbody></table>`;
+      <p class="small">免流合计 ${gb(x.v6 + srv)}${srv ? " · 服务器明细 " + srvList : ""}</p>
+      <p class="small muted">校内及局域网 ${gb(x.lan)}（不计费）${x.other ? ` · 未分类 ${gb(x.other)}` : ""}。服务器流量不含协议开销。统计自 ${esc(d.since.slice(0, 16).replace("T", " "))}。</p>
+      <h2>按月</h2><table><thead><tr><th>月份</th><th class="num">v6 直连</th><th class="num">经服务器</th><th class="num">免流合计</th><th class="num">v4 计费</th></tr></thead><tbody>${rows}</tbody></table>`;
   };
   tick();
   timer = setInterval(tick, 2000);
@@ -1328,7 +1181,7 @@ function renderPorts() {
 function renderHelp() {
   const m = main();
   const tunnel = meta.mode === "tunnel";
-  m.append($(`<div><a class="back" href="#/settings">← 设置</a><h1>常见问题</h1><p class="lead">校园网 IPv6 流量不计费、IPv4 计费。这个面板控制你的流量走哪条路。</p></div>`));
+  m.append($(`<div><a class="back" href="#/settings">← 设置</a><h1>常见问题</h1><p class="lead">校园网 IPv6 流量不计费、IPv4 计费。</p></div>`));
   m.append($(`<div class="glossary">
     <div class="card"><b>直连 v6 <span class="badge b-free">免费</span></b><span class="small muted">校园网用 IPv6 直接访问。国内大网站（B 站、淘宝、腾讯……）多数有 IPv6。</span></div>
     <div class="card"><b>直连 v4 <span class="badge b-paid">计费</span></b><span class="small muted">校园网用 IPv4 直接访问，和不开任何代理一样。网站看到的是校园网 IP。</span></div>
@@ -1336,7 +1189,7 @@ function renderHelp() {
     <div class="card"><b>落地</b><span class="small muted">访问国外网站时最后出去的那个节点。「（经服务器）」= 先到你的服务器再到它，免费；「（直连 v4）」= 校园网 v4 直接连它，计费但延迟低。</span></div>` :
     `<div class="card"><b>节点</b><span class="small muted">你的机场节点。节点地址有 IPv6 时用 v6 连过去（免费），否则 v4（计费）。</span></div>`}
   </div>`));
-  m.append($(`<h2>分流顺序（从上往下，命中第一条就停）</h2>`));
+  m.append($(`<h2>规则优先级</h2>`));
   m.append($(`<ol class="prio card" style="padding-left:34px">
     <li>固定端口进来的流量 → 各自固定的出口</li>
     <li>局域网、校园网内网（neu.edu.cn）、你自己的服务器 → 直连</li>
@@ -1430,7 +1283,7 @@ async function applyClient() {
 }
 
 function pendingBar() {
-  const bar = $(`<div class="note bar"><span><b>改动还没生效。</b><span class="muted">点「应用」重新生成配置，网络会断开几秒；新配置上不了网会自动换回原来的。</span></span>
+  const bar = $(`<div class="note bar"><span><b>待应用 · </b><span class="muted">网络将短暂重连，连接失败时自动回退。</span></span>
     <button class="btn primary">应用</button></div>`);
   const btn = bar.querySelector("button");
   btn.onclick = async () => {
@@ -1497,15 +1350,14 @@ let subsTab = "sub";
 
 function renderSubs() {
   const m = main();
-  m.append(head("订阅与节点", `上国外网站用的线路。机场订阅和单个节点都加在这里，加完点「应用」。${meta.mode === "tunnel"
-    ? "有免流服务器时，这些节点默认先经服务器再出去，所以也免费。" : "节点地址有 IPv6 时用 IPv6 连过去，不计费。"}`));
+  m.append(head("订阅与节点", "支持 Clash、mihomo、sing-box 和 v2rayN。多个订阅可合并使用。"));
   if (!needClient(m)) return;
   const p = prof();
-  if (!neuLib) lib().then(() => route().page === "subs" && render()).catch(() => { });  // 加载完再画一次（排除计数要用它）
+  if (!neuLib) lib().catch(() => {});
 
-  // 添加：订阅链接 / 节点或服务器（节点链接、Clash 配置、server/setup.sh 的输出）
-  const add = $(`<section class="card big sec" aria-label="添加"><div class="seg" role="tablist" aria-label="添加什么" style="align-self:flex-start">
-    <button type="button" role="tab" data-t="sub">订阅链接</button><button type="button" role="tab" data-t="node">节点或服务器</button></div></section>`);
+  // 订阅与普通节点
+  const add = $(`<section class="card big sec" aria-label="添加"><div class="seg" role="tablist" aria-label="添加类型" style="align-self:flex-start">
+    <button type="button" role="tab" data-t="sub">订阅链接</button><button type="button" role="tab" data-t="node">单个节点 / 配置</button></div></section>`);
   for (const b of add.querySelectorAll("[data-t]")) {
     const on = b.dataset.t === subsTab;
     b.classList.toggle("on", on);
@@ -1516,7 +1368,7 @@ function renderSubs() {
   if (subsTab === "sub") {
     const r = $(`<div class="row"><input type="url" class="big grow u" placeholder="粘贴机场的订阅链接，https://…" aria-label="订阅链接">
       <input type="text" class="big n" placeholder="名字（可不填）" aria-label="订阅名字" style="width:180px"><button class="btn primary big">添加</button></div>`);
-    hint.textContent = "在机场网站上找「复制订阅」。支持 Clash / mihomo、sing-box、v2rayN（节点链接，可以是 base64）格式；下载由本地助手完成，链接只保存在这台电脑上。";
+    hint.textContent = "订阅链接仅保存在本机。";
     r.querySelector("button").onclick = async (e) => {
       const url = r.querySelector(".u").value.trim();
       if (!/^https?:\/\//i.test(url)) { hint.textContent = "请填 http:// 或 https:// 开头的订阅链接"; hint.classList.add("err"); return; }
@@ -1536,23 +1388,21 @@ function renderSubs() {
     };
     add.append(r, hint);
   } else {
-    const ta = $(`<textarea class="mono" rows="5" aria-label="节点" placeholder="粘贴节点链接（vless:// vmess:// trojan:// ss:// hy2:// tuic:// anytls://，一行一个）、一段 Clash 配置，或 server/setup.sh 最后输出的那一段"></textarea>`);
+    const ta = $(`<textarea class="mono" rows="5" aria-label="节点" placeholder="粘贴节点链接（vless:// vmess:// trojan:// ss:// hy2:// tuic:// anytls://，一行一个）、Clash 或 sing-box 配置"></textarea>`);
     const b = $(`<button class="btn primary big">添加</button>`);
-    hint.textContent = "粘贴服务器脚本的输出时，会顺便把它设成免流服务器。";
+    hint.append("导入节点不会切换连接模式。自建服务器请到", $('<a href="#/servers">服务器管理</a>'), "添加。");
     b.onclick = async () => {
       const L = await lib();
       const r = L.parseSubscription(ta.value);
+      if (r.settings?.entry_servers) {
+        hint.replaceChildren("这是服务器配置，请到", $('<a href="#/servers">服务器管理</a>'), "添加。");
+        return;
+      }
       if (!r.proxies.length) { hint.textContent = r.errors[0] || "没有认出节点"; hint.classList.add("err"); return; }
       const names = new Set(p.nodes.map((x) => x.name));
       const fresh = r.proxies.filter((x) => !names.has(x.name));
       p.nodes.push(...fresh);
-      // server/setup.sh 输出的那段带着服务器的 IPv6：直接设成免流服务器
-      const srv = r.settings?.entry_servers;
-      if (srv) {
-        p.settings.entry_servers = { ...(p.settings.entry_servers || {}), ...srv };
-        if (r.settings.entry_default) p.settings.entry_default = r.settings.entry_default;
-      }
-      await changed(`添加了 ${fresh.length} 个节点` + (srv ? `，并把「${Object.values(srv).map((x) => x.label).join("、")}」设为免流服务器` : "")
+      await changed(`添加了 ${fresh.length} 个节点`
         + (r.errors.length ? `，${r.errors.length} 行没认出` : ""));
     };
     const r = $(`<div class="row"></div>`);
@@ -1577,7 +1427,7 @@ function renderSubs() {
       if (n) await changed(`${n} 个订阅有变化`); else { await saveProfile().catch(() => { }); toast("都是最新的"); render(); }
     };
     sec.querySelector(".sec-head").append(all);
-  } else sec.append($(`<p class="hint" style="margin:0">还没有订阅。有机场的话，把订阅链接粘到上面。</p>`));
+  } else sec.append($(`<p class="hint" style="margin:0">暂无订阅</p>`));
   for (const s of subs) {
     const ui = s.userinfo;
     const used = ui ? (ui.upload || 0) + (ui.download || 0) : 0;
@@ -1626,9 +1476,11 @@ function renderSubs() {
     const servers = p.settings.entry_servers || {};
     for (const n of p.nodes) {
       const li = $(`<div class="li"><div class="main"><div class="t">${esc(n.name)}</div>
-        <div class="d">${esc(n.type === "_singbox" ? n.outbound?.type : n.type)} · <span class="mono">${esc(n.server)}:${esc(n.port)}</span>${servers[n.server] ? " · 也是免流服务器（在「设置」里管理）" : ""}</div></div>
+        <div class="d">${esc(n.type === "_singbox" ? n.outbound?.type : n.type)} · <span class="mono">${esc(n.server)}:${esc(n.port)}</span>${servers[n.server] ? " · 自有服务器节点" : ""}</div></div>
         <button class="btn small ghost">删除</button></div>`);
-      li.querySelector("button").onclick = () => { p.nodes = p.nodes.filter((x) => x !== n); changed(); };
+      if (servers[n.server]) {
+        li.querySelector("button").replaceWith($('<a class="btn small" href="#/servers">管理服务器</a>'));
+      } else li.querySelector("button").onclick = () => { p.nodes = p.nodes.filter((x) => x !== n); changed(); };
       own.querySelector(".list").append(li);
     }
     m.append(own);
@@ -1636,27 +1488,26 @@ function renderSubs() {
 }
 
 // ---------- 设置 ----------
-let wantServer = false;  // 模式一时点了「模式二」：先显示加服务器的地方，加好才算换过去
 
 function renderSettings() {
   const m = main();
-  m.append(head("设置", "平时不用来这里。改了运行方式、服务器或端口要点「应用」。"));
-  modeSection(m);
+  m.append(head("设置", ""));
+  renderUpdate(m);
+  m.append($(`<a class="card li" href="#/servers"><div class="main"><div class="t">自有服务器</div><div class="d">添加、管理服务器或切换连接模式</div></div>${icon("next")}</a>`));
   const ok = needClient(m);
   if (ok) proxySection(m);
-  renderUpdate(m);
 
-  const tools = [["conn", "实时连接", "每条连接实际从哪儿出去；走得不对可以直接改规则"], ["traffic", "流量明细", "按天、按月、按服务器看免费和计费流量"],
+  const tools = [["conn", "实时连接", "实际出口与匹配规则"], ["traffic", "流量明细", "按天、按月、按服务器看免费和计费流量"],
     ["logs", "日志", "sing-box 的警告和错误：连不上节点、DNS 出错都在这里"]];
-  if (meta.info.length) tools.push(["ports", "固定端口", "每个端口固定走一个出口，给指纹浏览器等用"]);
+  if (meta.info.length) tools.push(["ports", "固定端口", "端口与出口绑定"]);
   tools.push(["help", "常见问题", "名词解释、分流顺序和常见问题"]);
-  m.append($(`<section class="sec" aria-labelledby="diag-h"><div class="sec-head"><div><h2 id="diag-h">诊断</h2><p>出问题、想细看时用。</p></div></div>
+  m.append($(`<section class="sec" aria-labelledby="diag-h"><div class="sec-head"><div><h2 id="diag-h">诊断</h2><p></p></div></div>
     <div class="list">${tools.map(([k, t, d]) => `<a class="li" href="#/${k}"><div class="main"><div class="t">${t}</div><div class="d">${d}</div></div><span class="muted">${icon("next")}</span></a>`).join("")}</div></section>`));
 
-  const more = $(`<section class="sec" aria-labelledby="more-h"><h2 id="more-h">其他</h2><div class="row"><a class="btn" href="#/welcome">重新看新手引导</a></div></section>`);
+  const more = $(`<section class="sec"></section>`);
   if (ok) {
     const s = prof().settings;
-    const adv = $(`<details class="card"><summary class="small">高级：直接改全部设置（JSON）——分组默认值、显示名、固定端口、custom_rules 等，见文档 docs/config.md</summary>
+    const adv = $(`<details class="card"><summary class="small">高级配置（JSON）</summary>
       <textarea class="mono" rows="16" style="width:100%;margin-top:12px" aria-label="全部设置（JSON）"></textarea><div class="row" style="margin-top:8px"><button class="btn primary">保存</button><span class="hint"></span></div></details>`);
     adv.querySelector("textarea").value = JSON.stringify(s, null, 2);
     adv.querySelector("button").onclick = () => {
@@ -1669,54 +1520,62 @@ function renderSettings() {
     };
     more.append(adv);
   }
-  m.append(more);
+  if (ok) m.append(more);
 }
 
-/** 运行方式：模式一（只省 IPv6，不用服务器）/ 模式二（自带服务器）。总是显示，命令行生成的配置也能看到现在是哪种 */
+// 老配置只要有服务器就启用。新设置把使用意愿和保存的服务器分开。
 function modeSection(m) {
-  const p = prof(), s = p?.settings;
-  const servers = s?.entry_servers || {}, ids = Object.keys(servers);
-  const running = meta.mode === "tunnel";        // 现在运行的配置
-  const chosen = p ? ids.length > 0 : running;   // 面板里的设置（点「应用」后生效）
-  const editable = !!(helper.client && p);
-  const two = chosen || (editable && wantServer);
-  const sec = $(`<section class="sec" aria-labelledby="mode-h"><div class="sec-head"><div><h2 id="mode-h">运行方式</h2>
-    <p>没有自己的服务器，用模式一就够了；有一台带 IPv6 的 VPS，再换模式二。</p></div></div><div class="pick" role="radiogroup" aria-label="运行方式"></div></section>`);
-  const pick = sec.querySelector(".pick");
-  const opt = (on, t, d, fn) => {
-    const b = $(`<button type="button" role="radio" aria-checked="${on}" class="chip ${on ? "on" : ""}"><b>${t}</b><span>${d}</span></button>`);
-    b.onclick = fn;
-    b.disabled = !editable;
-    pick.append(b);
+  const s = prof()?.settings;
+  const count = Object.keys(s?.entry_servers || {}).length;
+  const running = meta.mode === "tunnel";
+  const selected = s ? count > 0 && s.entry_enabled !== false : running;
+  const section = $('<section class="sec" aria-label="连接模式"><div class="mode-grid"></div></section>');
+  const select = (server, name, desc) => {
+    const active = selected === server;
+    const label = active ? (selected === running ? "使用中" : "待应用")
+      : selected !== running ? "当前模式" : server && !count ? "添加服务器 ›" : "切换";
+    const button = $(`<button type="button" aria-pressed="${active}" class="opt${active ? " on" : ""}">
+      <b>${name}<span class="badge ${active ? "b-free" : "b-mix"}">${label}</span></b><span class="d">${desc}</span></button>`);
+    button.onclick = () => {
+      if (!s || (server && !count)) { location.hash = "#/servers"; return; }
+      if (active) { if (server) location.hash = "#/servers"; return; }
+      s.entry_enabled = server;
+      changed();
+    };
+    section.firstChild.append(button);
   };
-  opt(!two, "模式一 · 只省 IPv6", "不用服务器，装好就能用。有 IPv6 的网站免费，只有 IPv4 的照常计费；加了机场订阅也能上国外网站。", () => {
-    if (ids.length) {
-      if (!confirm("删掉全部免流服务器、换回模式一？服务器的节点还留在「订阅与节点」里。")) return;
-      s.entry_servers = {};
-      wantServer = false;
-      changed("已换回模式一，点「应用」后生效");
-    } else { wantServer = false; render(); }
-  });
-  opt(two, "模式二 · 自带服务器", "只有 IPv4 的网站也经你的服务器出去，不计费。需要一台有 IPv6 的 VPS，先在上面运行一次部署脚本。", () => {
-    if (!ids.length && !wantServer) { wantServer = true; render(); }
-  });
-  if (!helper.client) sec.append($(`<p class="hint" style="margin:0">现在是${running ? "模式二" : "模式一"}。连不上本地助手，不能在这里切换。</p>`));
-  else if (!p) sec.append($(`<p class="hint" style="margin:0">现在是${running ? "模式二" : "模式一"}。这份配置是用命令行生成的（或者刚装好）：要在这里切换，先点下面的「开始」。</p>`));
-  else if (chosen !== running) sec.append($(`<p class="hint" style="margin:0">现在运行的是${running ? "模式二" : "模式一"}，点页面上方的「应用」后换成${chosen ? "模式二" : "模式一"}。</p>`));
-  if (editable && two) sec.append(serverBox(p, s, servers, ids));
-  m.append(sec);
+  select(false, "IPv6 优先", "无需服务器。IPv4 直连计费。");
+  select(true, "自有服务器", "经 IPv6 连接双栈服务器，转发 IPv4 流量。");
+  if (count && route().page !== "servers") section.append($(`<a class="small" href="#/servers">服务器管理（${count}）</a>`));
+  m.append(section);
+}
+
+function renderServers() {
+  const m = main();
+  m.append(head("自有服务器", "保存后可随时切回 IPv6 优先，服务器配置会保留。", ["home", "概览"]));
+  if (!needClient(m)) return;
+  const p = prof(), s = p.settings, servers = s.entry_servers || {}, ids = Object.keys(servers);
+  if (ids.length) modeSection(m);
+  m.append(serverBox(p, s, servers, ids));
 }
 
 /** 模式二的服务器：已有的列表；加服务器（粘贴部署脚本的输出，或从已有节点里选） */
 function serverBox(p, s, servers, ids) {
   const box = $(`<div class="list"></div>`);
+  const saveServers = async () => {
+    if (!ids.length) s.entry_enabled = false;
+    if (s.entry_enabled !== false) return changed("服务器已保存");
+    try { await saveProfile(); render(); toast("服务器已保存"); }
+    catch (e) { toast("保存失败：" + e.message); }
+  };
   for (const id of ids) {
     const v = servers[id];
     const li = $(`<div class="li"><div class="main"><div class="t">${esc(v.label)}</div><div class="d mono">${esc(id)} · ${esc(v.v6)}</div></div>
       <label class="check"><input type="checkbox" style="flex:none" ${v.landing ? "checked" : ""}>也当国外线路用</label><button class="btn small ghost">删除</button></div>`);
     li.querySelector("input").onchange = (e) => { v.landing = e.target.checked; changed(); };
     li.querySelector("button").onclick = () => {
-      if (ids.length === 1 && !confirm("删掉最后一台服务器就换回模式一。确定？")) return;
+      if (!confirm("移除这台服务器？节点会保留在「订阅与节点」中。")) return;
+      if (ids.length === 1) s.entry_enabled = false;
       delete servers[id]; s.entry_servers = servers; changed();
     };
     box.append(li);
@@ -1724,31 +1583,30 @@ function serverBox(p, s, servers, ids) {
   // 粘贴 server/setup.sh 最后输出的那一段：节点和服务器的 IPv6 都在里面
   const paste = $(`<div class="li" style="flex-direction:column;align-items:stretch;gap:10px">
     <div class="t">${ids.length ? "再加一台服务器" : "加服务器"}</div>
-    <div class="hint">在服务器上运行一次 <span class="mono">bash setup.sh</span>（见文档 docs/server.md），把最后输出的那一整段粘到这里：</div>
+    <div class="hint">在服务器上运行一次 <span class="mono">bash setup.sh</span>（<a href="https://github.com/Concrise/neu-v6-free/blob/master/docs/server.md" target="_blank" rel="noopener">部署说明</a>），把最后输出的那一整段粘到这里：</div>
     <textarea class="mono" rows="5" aria-label="部署脚本的输出" placeholder="entry_servers: …"></textarea>
-    <div class="row"><button class="btn primary">添加</button><span class="hint grow"></span></div></div>`);
+    <div class="row"><button class="btn primary">保存服务器</button><span class="hint grow"></span></div></div>`);
   const hint = paste.querySelector(".row .hint");
   paste.querySelector("button").onclick = async () => {
     const r = (await lib()).parseSubscription(paste.querySelector("textarea").value);
     const srv = r.settings?.entry_servers;
-    if (!srv) { hint.textContent = r.proxies.length ? "认出了节点，但没有服务器的 IPv6 地址：请粘贴 setup.sh 最后输出的那一整段" : (r.errors[0] || "没有认出内容"); hint.classList.add("err"); return; }
+    if (!srv || !Object.keys(srv).length) { hint.textContent = r.proxies.length ? "认出了节点，但没有服务器的 IPv6 地址：请粘贴 setup.sh 最后输出的那一整段" : (r.errors[0] || "没有认出内容"); hint.classList.add("err"); return; }
     const names = new Set(p.nodes.map((x) => x.name));
     p.nodes.push(...r.proxies.filter((x) => !names.has(x.name)));
     s.entry_servers = { ...servers, ...srv };
     if (r.settings.entry_default) s.entry_default = r.settings.entry_default;
-    wantServer = false;
-    changed(`已加「${Object.values(srv).map((x) => x.label).join("、")}」，点「应用」后换成模式二`);
+    saveServers();
   };
   box.append(paste);
   // 节点已经在「订阅与节点」里（订阅或手动添加都行）：选中它，填上服务器的 IPv6 地址
   const cand = new Map();
-  if (!neuLib) lib().then(() => route().page === "settings" && render()).catch(() => { });
+
   // 和生成配置时一样取节点（停用的订阅、被排除的「剩余流量」之类不算）
   const all = neuLib ? neuLib.collectProxies(p) : [...p.subscriptions.flatMap((y) => y.proxies || []), ...p.nodes];
   for (const x of all) {
     if (x.server && /^[\d.]+$/.test(x.server) && !servers[x.server] && !cand.has(x.server)) cand.set(x.server, x.name);
   }
-  const manual = $(`<details class="li" style="display:block"><summary class="small">其他办法：服务器的节点已经在「订阅与节点」里了，手动指定</summary>
+  const manual = $(`<details class="li" style="display:block"><summary class="small">从现有节点添加</summary>
     <div class="row" style="margin-top:10px"><select class="srv grow" aria-label="服务器的节点">${[...cand].map(([ip, n]) => `<option value="${esc(ip)}">${esc(ip)}（${esc(n)}）</option>`).join("")}
       <option value="">手动填节点地址……</option></select>
       <input type="text" class="ip mono" placeholder="节点的 IPv4 地址" aria-label="节点的 IPv4 地址" style="width:160px;display:${cand.size ? "none" : ""}">
@@ -1759,12 +1617,12 @@ function serverBox(p, s, servers, ids) {
   sel.onchange = () => { ipIn.style.display = sel.value ? "none" : ""; };
   manual.querySelector("button").onclick = () => {
     const ip = sel.value || ipIn.value.trim(), v6 = manual.querySelector(".v6").value.trim(), label = manual.querySelector(".lb").value.trim();
-    if (!/^[\d.]+$/.test(ip)) return toast("节点地址要填 IPv4");
-    if (!v6.includes(":")) return toast("请填服务器的 IPv6 地址");
+    if (ip.split(".").length !== 4 || ip.split(".").some(x => !/^\d{1,3}$/.test(x) || +x > 255)) return toast("无效的 IPv4 地址");
+    try { new URL("http://[" + v6 + "]/"); } catch { return toast("无效的 IPv6 地址"); }
+    if (!all.some(n => n.server === ip && ["hysteria2", "tuic", "anytls", "vless"].includes(n.type))) return toast("请先导入对应的服务器节点");
     if (!label) return toast("请起个名字");
     s.entry_servers = { ...servers, [ip]: { v6, label } };
-    wantServer = false;
-    changed(`已加「${label}」，点「应用」后换成模式二`);
+    saveServers();
   };
   box.append(manual);
   return box;
@@ -1778,7 +1636,7 @@ function proxySection(m) {
     <div class="li"><label class="main" for="port"><div class="t">代理端口</div>
       <div class="d">大部分程序不用设。命令行工具、浏览器插件要代理时填 127.0.0.1 和这个端口（HTTP、SOCKS5 都行）。</div></label>
       <input type="text" id="port" class="port mono" inputmode="numeric" style="width:110px"></div>
-    <div class="li" style="display:${ids.length ? "flex" : "none"}"><label class="check main"><input type="checkbox" class="via" style="flex:none">
+    <div class="li" style="display:${ids.length && s.entry_enabled !== false ? "flex" : "none"}"><label class="check main"><input type="checkbox" class="via" style="flex:none">
       <span style="flex:1">订阅里的节点先经免流服务器再出去（免费）。关掉 = 校园网 IPv4 直接连节点（计费，延迟低）</span></label></div></div></section>`);
   const port = other.querySelector(".port");
   port.value = s.main_port ?? client.defaults.main_port ?? "";
@@ -1801,17 +1659,18 @@ function renderUpdate(m) {
       <div class="hint body">读取中……</div></div><button class="btn chk">检查更新</button></div></div></section>`);
   const card = sec.querySelector(".card"), body = sec.querySelector(".body");
   const show = (v) => {
+    syncRelease(v);
     card.querySelector(".cur").textContent = v.current === "0" ? "1.0.0 或更早" : v.current;
     card.querySelector(".upd")?.remove();
     body.classList.remove("err");
     if (v.error) { body.textContent = v.error; body.classList.add("err"); }
     else if (!v.latest) body.textContent = "还没检查过。";
-    else if (!v.available) body.textContent = `已是最新（${when(v.checked)} 检查过；每天自动检查一次）。有新版本时概览页和这里会提示，点一下就更新。`;
+    else if (!v.available) body.textContent = `已是最新（${when(v.checked)} 检查过；每天自动检查一次）。`;
     else body.textContent = `${when(v.checked)} 检查到新版本。`;
     if (!v.available) return;
     // 更新说明不在这里显示（Markdown 显示不好）：给个链接去 GitHub 看
     const box = $(`<div class="upd row" style="border-top:1px solid var(--line);padding-top:14px"><div class="grow" style="min-width:240px">
-      <b>有新版本 ${esc(v.latest)}</b> · <a href="${esc(v.url)}" target="_blank" rel="noopener">在 GitHub 上看更新了什么</a>
+      <b>有新版本 ${esc(v.latest)}</b> · <a href="${esc(v.url)}" target="_blank" rel="noopener">更新日志</a>
       <div class="hint">不需要管理员密码；配置、订阅、设置和我的规则都保留，装完点一次页面上方的「应用」。</div></div>
       <button class="btn primary big">更新到 ${esc(v.latest)}</button></div>`);
     const b = box.querySelector("button");
@@ -1872,9 +1731,9 @@ function renderLogs() {
   };
 }
 
-/** 概览上的「智能分流 / 全部走代理 / 全部直连」：Clash API 的 mode */
+/** 概览上的「智能分流 / 全局代理 / 全部直连」：Clash API 的 mode */
 function modeSwitch() {
-  const modes = [["Rule", "智能分流", "按线路与规则分流（平时用这个）"], ["Global", "全部走代理", "所有网站都走「国外网站」的选择，国内网站也绕出去"],
+  const modes = [["Rule", "智能分流", "按线路与规则分流（平时用这个）"], ["Global", "全局代理", "所有网站都走「国外网站」的选择，国内网站也绕出去"],
     ["Direct", "全部直连", "全部校园网直连：有 IPv6 走 IPv6，没有的走 IPv4（计费）"]];
   const cur = (clashMode || "Rule").toLowerCase();
   const seg = $(`<div class="seg" role="group" aria-label="代理方式"></div>`);
@@ -1918,13 +1777,13 @@ async function start() {
   } catch (e) { if (e.message !== "401") renderLogin("连接失败：" + e.message); return; }
   await checkHelper();
   await Promise.all([loadRules(), loadClient()]);
-  if (helper.client && helper.update && !helper.update.latest) {
-    // 助手刚启动、还没查过新版本：现在查一次，有新版本就在菜单和概览上提示
-    helperApi("/update").then((v) => { helper.update = { latest: v.latest, available: v.available }; if (v.available) render(); }).catch(() => { });
-  }
   document.getElementById("root").innerHTML = `<div class="app"><nav aria-label="主菜单"></nav><main><div class="wrap"></div></main></div>`;
-  // 第一次打开（还没加过订阅、节点和服务器）：先看新手引导
-  if (shouldWelcome() && route().page === "home") history.replaceState(null, "", location.pathname + location.search + "#/welcome");
+  if (helper.client) {
+    if (!helper.update?.latest && route().page !== "settings") helperApi("/update").then(syncRelease).catch(() => {});
+    setInterval(() => {
+      if (!document.hidden) helperApi("/health").then(h => syncRelease(h.update)).catch(() => {});
+    }, 60000);
+  }
   window.onhashchange = render;
   render();
 }

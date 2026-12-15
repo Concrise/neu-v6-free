@@ -61,10 +61,11 @@ type trafficState struct {
 }
 
 type Traffic struct {
-	h     *Helper
-	mu    sync.Mutex
-	state trafficState
-	live  obj
+	h      *Helper
+	mu     sync.Mutex
+	saveMu sync.Mutex
+	state  trafficState
+	live   obj
 }
 
 func newTraffic(h *Helper) *Traffic {
@@ -106,6 +107,8 @@ func (t *Traffic) view() []byte {
 }
 
 func (t *Traffic) save() {
+	t.saveMu.Lock()
+	defer t.saveMu.Unlock()
 	t.mu.Lock()
 	data := marshal(t.state)
 	t.mu.Unlock()
@@ -291,7 +294,7 @@ func classify(c *Conf, conn obj, now map[string]string) kindKey {
 		return r
 	}
 	switch r.srv {
-	case "ipv6_only", "prefer_ipv6":
+	case "ipv6_only":
 		return kindKey{kind: "v6"}
 	case "ipv4_only":
 		return kindKey{kind: "v4"}
@@ -306,6 +309,10 @@ func classify(c *Conf, conn obj, now map[string]string) kindKey {
 		return kindKey{kind: "other"}
 	}
 	ip = ip.Unmap()
+	// prefer_ipv6 也会回退到 IPv4。fakeip 是虚拟地址，不能用来判断公网出口。
+	if r.srv == "prefer_ipv6" && fakeIPRange.Contains(ip) {
+		return kindKey{kind: "other"}
+	}
 	if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() || inLan(ip) {
 		return kindKey{kind: "lan"}
 	}
@@ -344,6 +351,17 @@ func (t *Traffic) run() {
 		t0 := time.Now()
 		func() {
 			c := t.h.conf()
+			if !t.h.noSB && !t.h.sb.running() {
+				if conf != nil {
+					t.mu.Lock()
+					t.live = obj{"rate": newBucket(), "updated": nil, "ok": false}
+					t.mu.Unlock()
+					t.save()
+				}
+				conf, last, lastTotal, lastT = nil, nil, -1, time.Time{}
+				tick = -1
+				return
+			}
 			if c != conf { // /apply 装了新配置：出口变了，重新取基线
 				conf, last, lastTotal = c, nil, -1
 			}
@@ -465,7 +483,7 @@ func (t *Traffic) run() {
 			lastT, last, lastTotal = time.Now(), cur, total
 		}()
 		tick++
-		if time.Since(lastSave) > 30*time.Second {
+		if tick > 0 && time.Since(lastSave) > 30*time.Second {
 			t.save()
 			lastSave = time.Now()
 		}
@@ -474,8 +492,10 @@ func (t *Traffic) run() {
 }
 
 // 另外几段不出校园网的地址：0.0.0.0/8、198.18.0.0/15（sing-box 的 fakeip）、240.0.0.0/4、文档用的 2001:db8::/32
+var fakeIPRange = netip.MustParsePrefix("198.18.0.0/15")
+
 var lanPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("0.0.0.0/8"), fakeIPRange,
 	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001:db8::/32"),
 }
 

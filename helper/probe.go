@@ -54,11 +54,11 @@ type probe struct {
 }
 
 // 同时探测，有一个通就返回 true
-func anyResponds(probes []probe) bool {
+func anyResponds(parent context.Context, probes []probe) bool {
 	if len(probes) == 0 {
 		return false
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	ok := make(chan bool, len(probes))
 	for _, p := range probes {
@@ -72,16 +72,16 @@ func anyResponds(probes []probe) bool {
 	return false
 }
 
-func tunOK() bool {
+func tunOK(ctx context.Context) bool {
 	var ps []probe
 	for _, u := range tunProbes {
 		ps = append(ps, probe{url: u})
 	}
-	return anyResponds(ps)
+	return anyResponds(ctx, ps)
 }
 
 // 绕过 sing-box，网络本身通不通
-func directOK() bool {
+func directOK(ctx context.Context) bool {
 	v6, v4 := physicalDialers()
 	var ps []probe
 	for _, d := range v6 {
@@ -94,15 +94,15 @@ func directOK() bool {
 			ps = append(ps, probe{u, d})
 		}
 	}
-	return anyResponds(ps)
+	return anyResponds(ctx, ps)
 }
 
 // ok：经 sing-box 能上网；broken：经 sing-box 不通、绕过它能通（sing-box 的问题）；offline：网络本身不通
-func netState() string {
-	if tunOK() {
+func netState(ctx context.Context) string {
+	if tunOK(ctx) {
 		return "ok"
 	}
-	if directOK() {
+	if directOK(ctx) {
 		return "broken"
 	}
 	return "offline"

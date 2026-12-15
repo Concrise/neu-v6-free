@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"encoding/base64"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,22 +57,14 @@ func pauseAtEnd(noPause bool) {
 	bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
-// 别的代理软件退出后常留下系统代理：指向的端口已经没有程序在听，浏览器就「没网」。这种失效的系统代理直接关掉。
+// 别的代理软件退出后常留下系统代理：指向的端口已经没有程序在听，浏览器就「没网」。提示用户检查，保留原始设置。
 // 代理环境变量不替你改，只提醒：它指向的软件关掉后，用这个变量的程序（命令行工具、Claude Code 等）会连不上
 func preflightWarnings() {
-	if k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Internet Settings`, registry.QUERY_VALUE|registry.SET_VALUE); err == nil {
+	if k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Internet Settings`, registry.QUERY_VALUE); err == nil {
 		on, _, _ := k.GetIntegerValue("ProxyEnable")
 		server, _, _ := k.GetStringValue("ProxyServer")
 		if on == 1 && server != "" {
-			parts := regexp.MustCompile(`[:;=]`).Split(server, -1)
-			port, _ := strconv.Atoi(parts[len(parts)-1])
-			if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 500*time.Millisecond); err != nil {
-				k.SetDWordValue("ProxyEnable", 0)
-				say("系统代理 %s 已经没有程序在用（多半是退出的代理软件留下的），已关闭。", server)
-			} else {
-				c.Close()
-				say("注意：系统代理设成了 %s，那个程序还在运行。本工具用 TUN 接管全部流量，不需要系统代理。", server)
-			}
+			say("检测到系统代理已开启。请检查代理软件是否仍在运行，避免与 TUN 冲突。")
 		}
 		k.Close()
 	}
@@ -283,7 +274,7 @@ func openApp(p Paths, secret, _ string) {
 		} else {
 			exec.Command("explorer.exe", app).Start()
 		}
-		say("以后从开始菜单、桌面的「%s」或右下角托盘的 v6 图标打开；关掉窗口、退出 App 都不影响免流。", displayName)
+		say("以后从开始菜单、桌面的「%s」或右下角托盘的 v6 图标打开；关窗口继续运行，退出 App 恢复普通网络。", displayName)
 	} else if secret != "" && !inSession0() {
 		// 没有 App（命令行安装）：密钥放在网址的 # 后面（不会发给任何服务器），面板读到后自动登录
 		exec.Command("explorer.exe", "http://127.0.0.1:9090/ui/#secret="+secret).Start()

@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -182,4 +184,16 @@ func runService(_ string, fn func(stop <-chan struct{}) int) {
 		close(stop)
 	}()
 	os.Exit(fn(stop))
+}
+
+func appExe(Paths) string {
+	return filepath.Join("/Applications", appName, "Contents/MacOS", selfName)
+}
+
+func processStart(pid int) int64 {
+	p, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || p.Proc.P_stat == 5 { // SZOMB
+		return 0
+	}
+	return p.Proc.P_starttime.Nano()
 }

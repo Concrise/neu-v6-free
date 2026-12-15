@@ -18,6 +18,8 @@ type Helper struct {
 	port int
 	cur  atomic.Pointer[Conf] // 正在用的配置；/apply 装了新配置后换掉
 
+	desktop bool
+	app     atomic.Pointer[appSession]
 	ctl     sync.Mutex // 改动 sing-box 状态的操作（更新配置、暂停、重新启用、看护、自动更新）一次只做一件
 	rulesMu sync.Mutex
 	sb      *SingBox
@@ -117,7 +119,12 @@ func runHelper(p Paths, port int, noSB bool, stop <-chan struct{}) int {
 		return 1
 	}
 	if !noSB {
-		if s := h.safeMode(); s != nil {
+		h.desktop = desktopInstall(p, port)
+		if h.desktop {
+			h.sb.stop()
+			restoreWeakHost(p)
+			logf("等待桌面程序启动")
+		} else if s := h.safeMode(); s != nil {
 			h.sb.stop()
 			restoreWeakHost(p)
 			logf("安全模式（%s）：保持 sing-box 停止，在 http://127.0.0.1:%d/ 重新启用", s.Reason, port)
@@ -140,6 +147,9 @@ func runHelper(p Paths, port int, noSB bool, stop <-chan struct{}) int {
 	}
 	ln.Close()
 	if !noSB {
+		if s := h.app.Load(); s != nil {
+			s.cancel()
+		}
 		h.ctl.Lock() // 等正在做的操作做完，再停 sing-box
 		h.sb.stop()
 		restoreWeakHost(p)
