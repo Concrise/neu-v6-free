@@ -203,6 +203,11 @@
   .modal-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); display: grid; place-items: center; z-index: 10; padding: 16px; }
   .modal { background: var(--panel); border-radius: 16px; border: 1px solid var(--line); padding: 22px 24px; width: min(560px, 100%); max-height: 90vh; overflow-y: auto; }
   .modal h3 { margin: 0 0 6px; font-size: 18px; }
+  .imp { display: flex; flex-direction: column; gap: 8px; }
+  .imp label { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  .imp label.off { cursor: default; opacity: .7; }
+  .imp label input { margin-top: 3px; }
+  .imp .t { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-weight: 600; }
   .modal label.choice { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
   .modal label.choice input { margin-top: 4px; }
   .modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
@@ -527,6 +532,11 @@ function stoppedHero(m, st) {
       catch (e) { toast(e.message); b.disabled = false; b.textContent = st.action[0]; }
     };
     hero.querySelector(".hero").append(b);
+  }
+  if (helper.conflict && helper.client) {
+    const go = $(`<a class="btn big" href="#/subs">导入</a>`);
+    go.onclick = () => { subsTab = "import"; };
+    hero.querySelector(".hero").append(go);
   }
   m.append(hero);
   if (helper.client) modeSection(hero);
@@ -1289,7 +1299,7 @@ function renderHelp() {
 
 // ---------- 客户端：订阅与节点、设置、日志 ----------
 // 订阅、手动节点、设置存在本地助手的 profile.json；改完在面板里用 lib/build.js 生成配置，交给助手的 /apply 检查、安装（不通自动换回）
-const LIB_FILES = ["js-yaml.mjs", "groups.js", "convert.js", "subscription.js", "build.js"];
+const LIB_FILES = ["js-yaml.mjs", "groups.js", "convert.js", "subscription.js", "build.js", "import.js"];
 // 和这次安装绑定的设置：总以助手报的为准，面板里改不了
 const FORCED = ["clash_api", "clash_api_secret", "panel_dir", "rules_dir", "windows_panel_dir", "windows_rules_dir", "traffic_port"];
 let neuLib = null, client = null, logWs = null, clashMode = null;
@@ -1420,6 +1430,111 @@ function subModal(s, onSave) {
   document.body.append(bg);
 }
 
+// ---------- 从其他客户端导入 ----------
+// App 以普通用户权限读其他客户端的文件（只读，点「检测」后才读），交给面板解析、预览，确认后合并进设置。
+// 浏览器里没有 App：只能选择文件。
+const bridge = window.webkit?.messageHandlers?.neu ? (m) => window.webkit.messageHandlers.neu.postMessage(m)
+  : window.chrome?.webview ? (m) => window.chrome.webview.postMessage(m) : null;
+let imp = null;  // { sources, skipped: { 客户端: [类型…] }, errors: [], busy }
+let neuImport = null;
+
+function scanClients() {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("App 无响应")), 20000);
+    window.addEventListener("neu-import", (e) => { clearTimeout(t); resolve(e.detail || {}); }, { once: true });
+    bridge("import:scan");
+  });
+}
+
+async function importScan() {
+  imp = { sources: [], skipped: {}, errors: [], busy: true };
+  render();
+  try {
+    const [L, raw] = await Promise.all([import("./lib/import.js"), scanClients()]);
+    neuImport = L;
+    if (raw.error) imp.errors.push(raw.error);
+    for (const c of raw.clients || []) {
+      if (c.error) { imp.errors.push(`${c.name}：${c.error}`); continue; }
+      if (c.warning) imp.errors.push(`${c.name}：${c.warning}`);
+      const r = c.id === "cvr" ? L.readClashVerge(c) : c.id === "flclash" ? L.readFlClash(c) : null;
+      if (!r) continue;
+      if (r.error) imp.errors.push(`${r.client}：${r.error}`);
+      imp.sources.push(...r.sources);
+      if (r.skipped.length) imp.skipped[r.client] = r.skipped;
+    }
+    if (!(raw.clients || []).length) imp.errors.push("未找到 Clash Verge Rev、FlClash 的配置");
+  } catch (e) { imp.errors.push(e.message); }
+  imp.busy = false;
+  render();
+}
+
+async function importFile(file) {
+  const L = await lib();
+  const r = L.parseSubscription(await file.text());
+  imp = { sources: [{ key: "file:" + file.name, client: "文件", name: file.name, url: null, proxies: r.proxies, format: r.format,
+    error: r.proxies.length ? null : r.errors[0] || "没有节点", selected: {} }], skipped: {}, errors: [] };
+  render();
+}
+
+const SKIP_NAMES = { merge: "合并", script: "脚本", rules: "规则", proxies: "节点扩展", groups: "分组扩展" };
+
+function importSection(box, p) {
+  const acts = $(`<div class="row"></div>`);
+  if (bridge) {
+    const scan = $(`<button class="btn primary big">检测</button>`);
+    scan.onclick = importScan;
+    scan.disabled = !!imp?.busy;
+    acts.append(scan);
+  }
+  const file = $(`<label class="btn big">选择文件<input type="file" accept=".yaml,.yml,.json,.txt,.conf" hidden></label>`);
+  file.querySelector("input").onchange = (e) => e.target.files[0] && importFile(e.target.files[0]);
+  acts.append(file);
+  box.append(acts);
+  const hint = $(`<div class="hint">${bridge ? "只读取 Clash Verge Rev、FlClash 的配置，不修改它们。" : "选择 Clash、mihomo 或 sing-box 配置文件。"}</div>`);
+  box.append(hint);
+  if (!imp) return;
+  if (imp.busy) { hint.textContent = "读取中……"; return; }
+  for (const e of imp.errors) box.append($(`<div class="hint err">${esc(e)}</div>`));
+  if (!imp.sources.length) return;
+  if (!neuImport) { import("./lib/import.js").then((m) => { neuImport = m; render(); }); return; }
+  const plan = neuImport.planImport(p, imp.sources);
+  const list = $(`<div class="imp"></div>`);
+  for (const src of imp.sources) {
+    const it = plan.items.find((x) => x.key === src.key);
+    const can = it && it.status === "new";
+    let d;
+    if (!it) d = esc(src.error || "无可导入内容");
+    else if (it.kind === "subscription") d = it.status === "new"
+      ? `订阅 · ${esc(hostOf(src.url))} · ${it.nodes} 个节点${it.unsupported ? ` · ${it.unsupported} 个不支持` : ""}` : `已有：${esc(it.as)}`;
+    else d = it.status === "new"
+      ? `节点 ${it.nodes} 个${it.dups ? ` · 重复 ${it.dups}` : ""}${it.renamed ? ` · 改名 ${it.renamed}` : ""}${it.unsupported ? ` · 不支持 ${it.unsupported}` : ""}`
+      : esc(it.error || (it.dups ? `节点已有 ${it.dups} 个` : "无可导入节点"));
+    const row = $(`<label class="${can ? "" : "off"}"><input type="checkbox" ${can ? "checked" : "disabled"} value="${esc(src.key)}">
+      <div class="grow"><div class="t">${esc(src.name)} <span class="badge b-muted">${esc(src.client)}</span>${src.current ? `<span class="badge b-free">当前</span>` : ""}
+      ${src.lostUrl && can ? `<span class="badge b-paid">无订阅地址</span>` : ""}</div><div class="hint">${d}</div></div></label>`);
+    list.append(row);
+  }
+  box.append(list);
+  const skipped = Object.entries(imp.skipped).map(([c, ts]) => {
+    const n = {};
+    for (const t of ts) n[SKIP_NAMES[t] || t] = (n[SKIP_NAMES[t] || t] || 0) + 1;
+    return `${c}：${Object.entries(n).map(([k, v]) => `${k} ${v}`).join("、")}`;
+  });
+  if (skipped.length) box.append($(`<div class="hint">不迁移：${esc(skipped.join("；"))}</div>`));
+  const go = $(`<button class="btn primary">导入</button>`), cancel = $(`<button class="btn">取消</button>`);
+  cancel.onclick = () => { imp = null; render(); };
+  go.onclick = async () => {
+    const keys = [...list.querySelectorAll("input:checked")].map((x) => x.value);
+    if (!keys.length) return toast("未选择");
+    const r = neuImport.applyImport(p, neuImport.planImport(p, imp.sources, keys), rid);
+    imp = null;
+    await changed(`已导入 ${r.subscriptions} 个订阅、${r.nodes} 个节点`);
+  };
+  const row = $(`<div class="row"></div>`);
+  row.append(go, cancel);
+  box.append(row);
+}
+
 // ---------- 订阅与节点 ----------
 let subsTab = "sub";
 
@@ -1432,7 +1547,7 @@ function renderSubs() {
 
   // 订阅与普通节点
   const add = $(`<section class="card big sec" aria-label="添加"><div class="seg" role="tablist" aria-label="添加类型" style="align-self:flex-start">
-    <button type="button" role="tab" data-t="sub">订阅链接</button><button type="button" role="tab" data-t="node">单个节点 / 配置</button></div></section>`);
+    <button type="button" role="tab" data-t="sub">订阅链接</button><button type="button" role="tab" data-t="node">单个节点 / 配置</button><button type="button" role="tab" data-t="import">导入</button></div></section>`);
   for (const b of add.querySelectorAll("[data-t]")) {
     const on = b.dataset.t === subsTab;
     b.classList.toggle("on", on);
@@ -1462,6 +1577,8 @@ function renderSubs() {
       }
     };
     add.append(r, hint);
+  } else if (subsTab === "import") {
+    importSection(add, p);
   } else {
     const ta = $(`<textarea class="mono" rows="5" aria-label="节点" placeholder="粘贴节点链接（vless:// vmess:// trojan:// ss:// hy2:// tuic:// anytls://，一行一个）、Clash 或 sing-box 配置"></textarea>`);
     const b = $(`<button class="btn primary big">添加</button>`);

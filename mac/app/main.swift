@@ -120,7 +120,7 @@ struct Status {
 }
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate,
-    WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate
+    WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler
 {
     var item: NSStatusItem!
     var window: NSWindow?
@@ -320,6 +320,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         return img
     }
 
+    // MARK: 导入
+
+    /// 面板点「检测」：只认助手提供的面板页面。读文件放到后台，结果以事件交回面板
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        let o = m.frameInfo.securityOrigin
+        guard m.frameInfo.isMainFrame, o.protocol == "http", o.host == HELPER.host, o.port == HELPER.port ?? 0,
+            m.body as? String == "import:scan"
+        else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Importer.scan()
+            guard let d = try? JSONSerialization.data(withJSONObject: result), let json = String(data: d, encoding: .utf8) else { return }
+            DispatchQueue.main.async {
+                self.web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('neu-import', { detail: \(json) }))")
+            }
+        }
+    }
+
     // MARK: 菜单栏菜单
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -440,6 +457,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         let conf = WKWebViewConfiguration()
         conf.userContentController.addUserScript(
             WKUserScript(source: titleBarScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        conf.userContentController.add(self, name: "neu")
         // 面板（助手 9091，旧地址 9090）各自从 localStorage 取密钥：每次都填文件里的，等于自动登录。
         // 不能只在没存时填：重新安装后密钥换了，存着的旧密钥会让面板先要密钥
         if let s = sessionSecret ?? panelSecret(), let js = try? JSONSerialization.data(withJSONObject: [s]),

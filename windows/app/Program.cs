@@ -697,6 +697,8 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
                     case "tb:drag": SystemDrag(2); break;   // HTCAPTION
                     case "tb:top": if (WindowState == FormWindowState.Normal) SystemDrag(12); break;  // HTTOP：从上边缘拉大
                     case "tb:hello": PostMaximized(); break;
+                    // 面板点「检测」：只认助手提供的面板页面
+                    case "import:scan": if (e.Source.StartsWith(Program.Panel, StringComparison.Ordinal)) ScanClients(core); break;
                 }
             };
             await SyncSecret();
@@ -757,6 +759,15 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
         }
 
         public void Navigate(string url) { if (ready) web.CoreWebView2.Navigate(url); }
+
+        /// <summary>读文件放到后台，结果以事件交回面板。内容可能有几十 MB，不用状态检查那个有长度上限的序列化器</summary>
+        async void ScanClients(CoreWebView2 core)
+        {
+            string json;
+            try { json = await Task.Run(() => new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(Importer.Scan())); }
+            catch (Exception ex) { json = new JavaScriptSerializer().Serialize(new Dictionary<string, object> { ["clients"] = new object[0], ["error"] = ex.Message }); }
+            try { await core.ExecuteScriptAsync($"window.dispatchEvent(new CustomEvent('neu-import', {{ detail: {json} }}))"); } catch { }
+        }
 
         // 关窗口 = 藏到托盘（退出在托盘菜单里）
         protected override void OnFormClosing(FormClosingEventArgs e)

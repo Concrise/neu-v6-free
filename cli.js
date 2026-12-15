@@ -18,7 +18,7 @@ import { PLATFORMS, build, rsTag, ruleSetRefs, ruleSetUrl, DEFAULTS, CHINA_MAX_R
 import { CHINA_MAX_SOURCES, convertChinaMax } from "./lib/china-max.js";
 
 // 面板在浏览器里生成配置要用的模块，随面板一起装（panel/lib/）
-const PANEL_LIB = ["js-yaml.mjs", "groups.js", "convert.js", "subscription.js", "build.js"];
+const PANEL_LIB = ["js-yaml.mjs", "groups.js", "convert.js", "subscription.js", "build.js", "import.js"];
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
@@ -322,11 +322,11 @@ function macApp(dir, out) {
   const app = path.join(dir, APP_NAME, "Contents");
   fs.mkdirSync(path.join(app, "MacOS"), { recursive: true });
   fs.mkdirSync(path.join(app, "Resources"), { recursive: true });
-  const src = path.join(ROOT, "mac/app/main.swift");
+  const src = ["main.swift", "importer.swift"].map((f) => path.join(ROOT, "mac/app", f));
   const bins = ["arm64", "x86_64"].map((arch) => {
     const o = path.join(work, arch);
     // 新版命令行工具编 x86_64 时会警告缺兼容库（macOS 13 起用不到），只在失败时显示输出
-    try { execFileSync("swiftc", ["-O", "-target", `${arch}-apple-macos13`, src, "-o", o], { stdio: "pipe" }); } catch (e) {
+    try { execFileSync("swiftc", ["-O", "-target", `${arch}-apple-macos13`, ...src, "-o", o], { stdio: "pipe" }); } catch (e) {
       process.stderr.write(e.stderr || "");
       throw e;
     }
