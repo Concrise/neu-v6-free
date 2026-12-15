@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,6 +29,7 @@ type appSession struct {
 	start  int64
 	ctx    context.Context
 	cancel context.CancelFunc
+	env    atomic.Pointer[appEnv]
 }
 
 func (h *Helper) waitingForApp() bool {
@@ -42,8 +44,9 @@ func (h *Helper) networkContext() context.Context {
 	return context.Background()
 }
 
-// 打开 App 不清除手动暂停或故障保护。重复请求不重启内核。
-func (h *Helper) openAppSession(pid int) error {
+// 打开 App 不清除手动暂停或故障保护。重复请求不重启内核，只更新 App 报告的环境。
+// 端口被占或别的 TUN 在工作时不启动内核，也不进安全模式，见 conflict.go
+func (h *Helper) openAppSession(pid int, env *appEnv) error {
 	h.ctl.Lock()
 	defer h.ctl.Unlock()
 	start := processStart(pid)
@@ -52,30 +55,24 @@ func (h *Helper) openAppSession(pid int) error {
 	}
 	if old := h.app.Load(); old != nil {
 		if old.pid == pid && old.start == start && old.ctx.Err() == nil {
+			if env != nil {
+				old.env.Store(env)
+			}
 			return nil
 		}
 		return bad("上一个桌面会话尚未结束")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &appSession{pid: pid, start: start, ctx: ctx, cancel: cancel}
+	if env != nil {
+		s.env.Store(env)
+	}
 	h.app.Store(s)
 	go h.watchApp(s)
 	if h.safeMode() != nil {
 		return nil
 	}
-	if busy := busyPorts(listenPorts(h.conf().Raw)); busy != "" {
-		h.enterSafeMode("端口冲突：" + busy + "。请退出占用端口的软件后重新启用。")
-		return nil
-	}
-	h.restarts, h.fails, h.offline = nil, 0, 0
-	h.firstCheck = true
-	h.lastWatch = time.Time{}
-	h.serverChecked.Store(false)
-	if err := h.sb.start(); err != nil {
-		h.enterSafeMode("sing-box 启动失败：" + err.Error())
-		return err
-	}
-	return nil
+	return h.startOrBlock()
 }
 
 // 同时检查进程创建时间，避免 PID 复用。系统休眠、菜单展开及界面卡顿不会误判为退出。
@@ -104,6 +101,7 @@ func (h *Helper) closeAppSession(s *appSession) {
 	}
 	h.sb.stop()
 	restoreWeakHost(h.p)
+	h.conflict.Store(nil)
 	h.app.Store(nil)
 	logf("桌面程序已退出，停止免流")
 }

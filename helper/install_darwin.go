@@ -160,7 +160,7 @@ func openApp(p Paths, secret, given string) {
 		say("以后从「应用程序」或菜单栏的 v6 图标打开；关窗口继续运行，退出 App 恢复普通网络。")
 	} else if secret != "" {
 		// 没有 App（命令行安装）：密钥放在网址的 # 后面（不会发给任何服务器），面板读到后自动登录
-		asUser(name, "/usr/bin/open", "http://127.0.0.1:9090/ui/#secret="+secret)
+		asUser(name, "/usr/bin/open", fmt.Sprintf("http://127.0.0.1:%d/ui/#secret=%s", helperPort(p), secret))
 	}
 }
 

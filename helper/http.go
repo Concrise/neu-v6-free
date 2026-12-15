@@ -13,7 +13,8 @@ import (
 )
 
 // 只监听 127.0.0.1。/rules、/profile、/fetch、/apply、/update 都要带和 Clash API 相同的密钥；
-// 浏览器里别的网站也能向 127.0.0.1 发请求，所以网页发来的请求只认面板页面（暂停 / 重新启用还认助手自己的状态页）。
+// 浏览器里别的网站也能向 127.0.0.1 发请求，所以网页发来的请求只认面板页面：助手自己提供的 /ui/，
+// 以及 sing-box 提供的旧地址（9090/ui）。面板由助手提供，内核停着（暂停、冲突、等 App）也能打开。
 
 func (h *Helper) serve(ln net.Listener) {
 	srv := &http.Server{Handler: http.HandlerFunc(h.handle), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
@@ -43,16 +44,36 @@ func (h *Helper) cors(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// 网页发来的请求只认面板页面（ownPage：还认助手自己的状态页），并且要带密钥
-func (h *Helper) authorized(r *http.Request, ownPage bool) bool {
+func (h *Helper) ownOrigin(o string) bool {
+	return o == fmt.Sprintf("http://127.0.0.1:%d", h.port) || o == fmt.Sprintf("http://localhost:%d", h.port)
+}
+
+// 网页发来的请求只认面板页面（助手自己的页面，或 sing-box 提供的面板），并且要带密钥
+func (h *Helper) authorized(r *http.Request) bool {
 	c := h.conf()
-	if o := r.Header.Get("Origin"); o != "" && !c.Origins[o] {
-		own := ownPage && (o == fmt.Sprintf("http://127.0.0.1:%d", h.port) || o == fmt.Sprintf("http://localhost:%d", h.port))
-		if !own {
-			return false
-		}
+	if o := r.Header.Get("Origin"); o != "" && !c.Origins[o] && !h.ownOrigin(o) {
+		return false
 	}
 	return c.Secret == "" || r.Header.Get("Authorization") == "Bearer "+c.Secret
+}
+
+// 面板目录里的静态文件。不列目录；不缓存，一键更新换了面板后立刻用上
+func (h *Helper) servePanel(w http.ResponseWriter, r *http.Request) {
+	dir := h.conf().UI
+	if dir == "" {
+		dir = h.p.Panel()
+	}
+	rel := strings.TrimPrefix(r.URL.Path, "/ui")
+	if rel != "/" && strings.HasSuffix(rel, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = rel
+	http.FileServer(http.Dir(dir)).ServeHTTP(w, r2)
 }
 
 func readBody(r *http.Request, limit int64) ([]byte, error) {
@@ -106,7 +127,7 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 	c := h.conf()
 	switch {
 	case path == "/health" && m == "GET":
-		running := h.sb.running()
+		running := h.sb.running() || h.noSB // 开发调试：用的是外面已经在运行的 sing-box
 		var safe, fb any
 		if s := h.safeMode(); s != nil {
 			safe = s
@@ -114,22 +135,47 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 		if f := h.fallback(); f != nil {
 			fb = f
 		}
+		var conflict, env any
+		if x := h.conflict.Load(); x != nil {
+			conflict = x
+		}
+		if s := h.app.Load(); s != nil {
+			if e := s.env.Load(); e != nil {
+				env = e
+			}
+		}
 		uv := h.updateView()
-		h.reply(w, r, 200, obj{"ok": true, "rules": len(c.Targets) > 0, "traffic": true, "apply": true, "client": true,
-			"waiting_for_app": h.waitingForApp(), "singbox": running, "tun": running && tunUp(c.TunName), "safe_mode": safe, "server_fallback": fb,
+		h.reply(w, r, 200, obj{"ok": true, "rules": len(c.Targets) > 0, "traffic": true, "apply": true, "client": true, "panel": true,
+			"desktop": h.desktop, "waiting_for_app": h.waitingForApp(), "singbox": running, "tun": running && tunUp(c.TunName),
+			"safe_mode": safe, "conflict": conflict, "env": env, "server_fallback": fb, "clash_api": c.API, "main_port": mainPort(c.Raw),
 			"server_checked": h.serverChecked.Load(), "version": h.currentVersion(), "helper": version,
 			"update": obj{"latest": uv["latest"], "available": uv["available"]}})
 
 	case path == "/" && m == "GET":
+		// 有面板就去面板；面板文件缺了（旧安装、更新到一半）才用这个最简单的状态页
+		dir := c.UI
+		if dir == "" {
+			dir = h.p.Panel()
+		}
+		if exists(dir + "/index.html") {
+			http.Redirect(w, r, "/ui/", http.StatusFound)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, statusPage)
+
+	case path == "/ui" && m == "GET":
+		http.Redirect(w, r, "/ui/", http.StatusMovedPermanently)
+
+	case strings.HasPrefix(path, "/ui/") && (m == "GET" || m == "HEAD"):
+		h.servePanel(w, r)
 
 	case path == "/traffic" && m == "GET":
 		h.reply(w, r, 200, h.traffic.view())
 
 	case path == "/traffic/sites" && m == "GET":
 		w.Header().Set("Cache-Control", "no-store")
-		if c.Secret == "" || !h.authorized(r, false) {
+		if c.Secret == "" || !h.authorized(r) {
 			h.reply(w, r, 401, obj{"error": "密钥不对"})
 			return
 		}
@@ -142,7 +188,7 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 
 	case path == "/ip/owner" && m == "GET":
 		w.Header().Set("Cache-Control", "no-store")
-		if c.Secret == "" || !h.authorized(r, false) {
+		if c.Secret == "" || !h.authorized(r) {
 			h.reply(w, r, 401, obj{"error": "密钥不对"})
 			return
 		}
@@ -159,18 +205,22 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 		h.reply(w, r, 200, cachedOwner(ctx, ip))
 
 	case (path == "/app/open" || path == "/app/close") && m == "POST":
-		if !h.desktop || h.noSB || r.Header.Get("Origin") != "" || c.Secret == "" || !h.authorized(r, false) {
+		if !h.desktop || h.noSB || r.Header.Get("Origin") != "" || c.Secret == "" || !h.authorized(r) {
 			h.reply(w, r, 403, obj{"error": "需要桌面客户端和面板密钥"})
 			return
 		}
-		body, err := readObj(r, 1024)
+		body, err := readObj(r, 4096)
 		pid := int(getNum(body, "pid"))
 		if err != nil || pid <= 1 || pid > 1<<31-1 {
 			h.reply(w, r, 400, obj{"error": "无效的桌面进程"})
 			return
 		}
 		if path == "/app/open" {
-			if err := h.openAppSession(pid); err != nil {
+			var env *appEnv
+			if _, ok := body["env"]; ok {
+				env = parseEnv(getObj(body, "env"))
+			}
+			if err := h.openAppSession(pid, env); err != nil {
 				h.fail(w, r, err, "")
 				return
 			}
@@ -179,8 +229,20 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		h.reply(w, r, 200, obj{"ok": true})
 
+	case path == "/recheck" && m == "POST":
+		if !h.authorized(r) {
+			h.reply(w, r, 401, obj{"error": "密钥不对"})
+			return
+		}
+		res, err := h.recheck()
+		if err != nil {
+			h.fail(w, r, err, "")
+			return
+		}
+		h.reply(w, r, 200, res)
+
 	case (path == "/pause" || path == "/resume") && m == "POST":
-		if !h.authorized(r, true) {
+		if !h.authorized(r) {
 			h.reply(w, r, 401, obj{"error": "密钥不对"})
 			return
 		}
@@ -202,7 +264,7 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 		h.reply(w, r, 200, res)
 
 	case strings.HasPrefix(path, "/rules"):
-		if !h.authorized(r, false) {
+		if !h.authorized(r) {
 			h.reply(w, r, 401, obj{"error": "密钥不对"})
 			return
 		}
@@ -252,7 +314,7 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 
 	case path == "/profile" || path == "/fetch" || path == "/apply" || strings.HasPrefix(path, "/update"):
 		// 面板的客户端功能（设置、订阅、安装面板生成的配置、更新）：只认面板页面 + 密钥
-		if c.Secret == "" || !h.authorized(r, false) {
+		if c.Secret == "" || !h.authorized(r) {
 			h.reply(w, r, 401, obj{"error": "密钥不对"})
 			return
 		}
@@ -320,7 +382,7 @@ body{font:15px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans
 input{padding:6px 10px;border:1px solid var(--line);border-radius:8px}.muted{color:var(--muted);font-size:13px}</style></head><body>
 <h2>校园网 v6 免流 · 状态</h2><div class="card" id="st">读取中……</div>
 <div class="card"><input type="password" id="sec" placeholder="面板密钥"> <button id="go"></button><p class="muted" id="msg"></p></div>
-<p class="muted">面板：<a href="http://127.0.0.1:9090/ui">http://127.0.0.1:9090/ui</a>（sing-box 运行时才能打开）</p>
+<p class="muted">面板文件缺失，重新运行安装程序可以恢复。</p>
 <script>
 const $=(i)=>document.getElementById(i);let h=null;try{$("sec").value=localStorage.getItem("neu-secret")||""}catch{}
 async function load(){h=await (await fetch("/health",{cache:"no-store"})).json();

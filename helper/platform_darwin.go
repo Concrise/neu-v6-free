@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -82,6 +83,25 @@ func publishSecret(p Paths, secret string) {
 	os.Chown(tmp, 0, 80) // 80 = admin 组
 	os.Chmod(tmp, 0o640)
 	os.Rename(tmp, f)
+}
+
+// 持有这个地址的网卡是 TUN（utun*）就返回它的名字。只在本机 sing-box 停止时用，见 foreignTun
+func tunOwning(ip netip.Addr) string {
+	ifs, _ := net.Interfaces()
+	for _, ifc := range ifs {
+		if !strings.HasPrefix(ifc.Name, "utun") || ifc.Flags&net.FlagUp == 0 {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok {
+				if x, ok := netip.AddrFromSlice(n.IP); ok && x.Unmap() == ip {
+					return ifc.Name
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // 绕过 sing-box 的探测：绑定默认路由所在的物理网卡（sing-box 只加 0/1、128/1 两条路由，默认路由还在物理网卡上）。

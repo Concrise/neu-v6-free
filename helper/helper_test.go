@@ -65,6 +65,10 @@ func TestCheckPaths(t *testing.T) {
 	if checkPaths(deep, base) == nil {
 		t.Error("深处的 certificate_path 应该被检查到")
 	}
+	acme := obj{"inbounds": []any{map[string]any{"tls": map[string]any{"acme": map[string]any{"data_directory": out}}}}}
+	if checkPaths(acme, base) == nil {
+		t.Error("ACME 的 data_directory 会写盘，应该被检查到")
+	}
 	if err := checkPaths(obj{"route": obj{"rules": []any{map[string]any{"process_path": []any{out}}}}}, base); err != nil {
 		t.Errorf("process_path 是匹配条件，不该当文件：%v", err)
 	}

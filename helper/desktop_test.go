@@ -75,7 +75,7 @@ func TestDesktopCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cmd.Process.Kill()
-	if err := h.openAppSession(cmd.Process.Pid); err != nil {
+	if err := h.openAppSession(cmd.Process.Pid, nil); err != nil {
 		t.Fatal(err)
 	}
 	s := h.app.Load()

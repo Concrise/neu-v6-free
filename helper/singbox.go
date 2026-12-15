@@ -165,11 +165,10 @@ func (h *Helper) enterSafeMode(reason string) {
 	logf("进入安全模式：%s", reason)
 }
 
+// 有冲突时不启动内核，conflict 记下原因，调用方自己看
 func (h *Helper) leaveSafeMode() error {
 	os.Remove(h.p.SafeFile())
-	h.restarts, h.fails, h.offline = nil, 0, 0
-	h.firstCheck = true
-	return h.sb.start()
+	return h.startOrBlock()
 }
 
 // sing-box 刚启动时给它一点时间；期间 TUN 起来并且能上网就返回 ok。到时间 TUN 还没起来算 broken（sing-box 没在工作）
@@ -241,6 +240,9 @@ func (h *Helper) resume() (obj, error) {
 		h.enterSafeMode("sing-box 启动失败：" + err.Error())
 		return nil, bad("sing-box 启动失败：%v", err)
 	}
+	if c := h.conflict.Load(); c != nil {
+		return nil, bad("仍有冲突：%s", c.reason())
+	}
 	st := h.checkAfterStart()
 	if h.waitingForApp() {
 		return nil, bad("App 已退出")
@@ -288,7 +290,7 @@ func (h *Helper) supervise() {
 }
 
 func (h *Helper) superviseTick() {
-	if h.waitingForApp() || h.safeMode() != nil {
+	if h.idle() || h.safeMode() != nil {
 		if platformName == "windows" && time.Since(h.lastWatch) > time.Minute {
 			restoreWeakHost(h.p)
 			h.lastWatch = time.Now()

@@ -117,6 +117,23 @@ func (c *Conf) target(id string) *Target {
 }
 
 // 配置里监听的端口（安装前检查有没有被别的代理软件占着）
+// 代理入口（tag main）：系统代理指向它就是自己，不算冲突
+func mainInbound(raw obj) obj {
+	for _, in := range getList(raw, "inbounds") {
+		if m, ok := in.(map[string]any); ok && getStr(m, "tag") == "main" {
+			return m
+		}
+	}
+	return nil
+}
+
+func mainPort(raw obj) int {
+	if p := int(getNum(mainInbound(raw), "listen_port")); p > 0 {
+		return p
+	}
+	return 10808
+}
+
 func listenPorts(raw obj) []int {
 	var ports []int
 	for _, in := range getList(raw, "inbounds") {
@@ -137,7 +154,9 @@ func listenPorts(raw obj) []int {
 // ---------- 配置里的文件路径 ----------
 // sing-box 以 root / SYSTEM 运行：配置里指向本机文件的字段必须在安装目录内，否则一份配置就能让它往系统任意位置写文件
 
-var fileKey = regexp.MustCompile(`_path$`) // certificate_path、key_path 等；process_path 是匹配条件，不是文件
+// certificate_path、key_path 等文件，以及 ACME 证书、Tailscale 状态这类会写盘的目录（data_directory、state_directory）；
+// process_path 是匹配条件，不是文件
+var fileKey = regexp.MustCompile(`(_path|_directory)$`)
 
 func filePaths(raw obj) [][2]string {
 	var found [][2]string

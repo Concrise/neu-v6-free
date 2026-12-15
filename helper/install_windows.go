@@ -139,7 +139,7 @@ func registerService(p Paths, port int) error {
 	if p.Label != filepath.Base(p.Bin) {
 		args = append(args, "--label", p.Label)
 	}
-	cfg := mgr.Config{DisplayName: displayName, Description: "运行 sing-box 并看护网络；面板 http://127.0.0.1:9090/ui",
+	cfg := mgr.Config{DisplayName: displayName, Description: fmt.Sprintf("运行 sing-box 并看护网络；面板 http://127.0.0.1:%d/ui", port),
 		StartType: mgr.StartAutomatic, ServiceStartName: "LocalSystem"}
 	s, err := m.OpenService(p.Label)
 	if err == nil {
@@ -277,7 +277,7 @@ func openApp(p Paths, secret, _ string) {
 		say("以后从开始菜单、桌面的「%s」或右下角托盘的 v6 图标打开；关窗口继续运行，退出 App 恢复普通网络。", displayName)
 	} else if secret != "" && !inSession0() {
 		// 没有 App（命令行安装）：密钥放在网址的 # 后面（不会发给任何服务器），面板读到后自动登录
-		exec.Command("explorer.exe", "http://127.0.0.1:9090/ui/#secret="+secret).Start()
+		exec.Command("explorer.exe", fmt.Sprintf("http://127.0.0.1:%d/ui/#secret=%s", helperPort(p), secret)).Start()
 	}
 }
 

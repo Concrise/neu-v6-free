@@ -67,7 +67,7 @@ mac 和 windows 会顺便下载规则集到 `rules/`，所以生成时要能访�
 | 选项 | 默认 | 说明 |
 |---|---|---|
 | `listen` / `main_port` | `127.0.0.1` / `10808` | 普通代理端口（HTTP 和 SOCKS5 都行） |
-| `clash_api` | `127.0.0.1:9090` | 面板地址 |
+| `clash_api` | `127.0.0.1:9090` | Clash API 地址（面板由本地助手在 `traffic_port` 提供） |
 | `traffic_port` | `9091` | 本地助手端口 |
 | `fixed_ports` | 空 | 每个端口固定走一个出口，不受分组影响：`{ port, outbound, page? }`，`outbound` 可以是出口名或 sing-box 出站对象 |
 | `panel_pages` | — | 固定端口说明页：页名 → 说明 |

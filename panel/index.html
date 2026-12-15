@@ -124,6 +124,10 @@
   .hero .ring i { width: 12px; height: 12px; border-radius: 999px; background: var(--free); }
   .hero.warn .ring { background: var(--paid-soft); }
   .hero.warn .ring i { background: var(--paid); }
+  .hero.off .ring { background: var(--sunken); }
+  .hero.off .ring i { background: var(--muted); }
+  .hero.bad .ring { background: var(--bad-soft); }
+  .hero.bad .ring i { background: var(--bad); }
   .hero .txt { flex: 1; }
   .hero h1 { font-size: 22px; line-height: 1.25; }
   .hero .txt div { color: var(--muted); }
@@ -249,8 +253,11 @@
 <body>
 <div id="root"></div>
 <script>
-// 面板直接调 sing-box 的 Clash API（切换分组、测延迟、实时连接）；「我的规则」和流量统计走本地助手（neu-v6-free run）。
-const API = location.origin;
+// 面板直接调 sing-box 的 Clash API（切换分组、测延迟、实时连接）；订阅、设置、规则和流量统计走本地助手（neu-v6-free run）。
+// 面板平时由助手提供（127.0.0.1:9091/ui/），内核停着（未启动、暂停、冲突）也能打开；旧地址 9090/ui 由 sing-box 提供。
+let API = location.origin;  // Clash API；助手提供面板时从 /health 读
+let HB = "";                 // 助手地址；为空时按 groups.json 的 traffic_port
+let core = false;            // Clash API 连得上（内核在运行）
 const DELAY_URL = "https://www.gstatic.com/generate_204";
 const ENTRY_OFF = "不用服务器（离校时选）";
 let secret = "";
@@ -283,9 +290,11 @@ async function api(path, opt = {}) {
   return r.status === 204 ? null : r.json();
 }
 
-const helperBase = () => `http://${location.hostname}:${meta.traffic_port || 9091}`;
+const helperBase = () => HB || `http://${location.hostname}:${meta.traffic_port || 9091}`;
 async function helperApi(path, opt = {}) {
   const r = await fetch(helperBase() + path, { cache: "no-store", ...opt, headers: { Authorization: "Bearer " + secret, "Content-Type": "application/json" } });
+  // 内核停着时没有 Clash API 验证密钥，由助手来认
+  if (r.status === 401 && HB && !core) { try { localStorage.removeItem("neu-secret"); } catch { } secret = ""; renderLogin("密钥不对，请重新输入"); throw new Error("401"); }
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
   return body;
@@ -323,6 +332,43 @@ async function checkHelper() {
     try { await helperApi("/traffic"); helper = { ok: true, rules: false, traffic: true, error: "old" }; }
     catch { helper = { ok: false, rules: false, traffic: false, error: e.message }; }
   }
+}
+
+// ---------- 内核状态 ----------
+// 内核没在运行时概览显示原因和操作；其余页面照常管理订阅、设置和规则
+function coreState() {
+  const h = helper;
+  if (core) return null;
+  if (!h.ok) return { cls: "bad", title: "未连接", note: "本地助手无响应。" + helperHelp() };
+  if (h.waiting_for_app) return { cls: "off", title: "未启动", note: "打开 App 后启动。" };
+  if (h.conflict) return { cls: "bad", title: "冲突", action: ["重新检测", "/recheck"],
+    note: [h.conflict.ports && `端口占用：${h.conflict.ports}`, h.conflict.tun && `其他 TUN：${h.conflict.tun}`].filter(Boolean).join(" · ")
+      + "。退出其他代理软件或关闭其 TUN 后重新检测。" };
+  if (h.safe_mode) return { cls: "warn", title: "已暂停", note: h.safe_mode.reason, action: ["启用", "/resume"] };
+  return { cls: "off", title: "启动中", note: "" };
+}
+
+// 系统代理指向别的软件：流量不经本软件分流。指向自己的代理端口不算
+function proxyWarn() {
+  const sp = helper.env?.system_proxy;
+  if (!sp || Number(sp.split(":").pop()) === helper.main_port) return "";
+  return `系统代理：${sp}（其他软件）。流量不经本软件分流。`;
+}
+
+const coreNote = () => $(`<div class="note warn">内核未运行。<a href="#/home">查看状态</a></div>`);
+
+// 内核起停（打开 App、暂停、冲突解除）后整页重载，换成对应的界面
+async function watchState() {
+  if (document.hidden) return;
+  let h;
+  try { h = await helperApi("/health"); } catch { return; }
+  const up = h.singbox && !h.safe_mode && !h.conflict && !h.waiting_for_app;
+  const same = up === core && JSON.stringify(h.conflict) === JSON.stringify(helper.conflict)
+    && !!h.safe_mode === !!helper.safe_mode && !!h.waiting_for_app === !!helper.waiting_for_app;
+  if (same) { if (JSON.stringify(h.env) !== JSON.stringify(helper.env)) { helper.env = h.env; if (route().page === "home") render(); } return; }
+  if (up && !core) { try { await load(); } catch { return; } }  // Clash API 起来要一两秒
+  if (!HB && !up) { location.href = helperBase() + "/ui/"; return; }
+  location.reload();
 }
 
 // ---------- 出口说明：免费还是计费 ----------
@@ -453,6 +499,8 @@ function render() {
   m.innerHTML = "";
   renderRelease();
   if (prof()?.pending) m.append(pendingBar());
+  if (!core && ["conn", "logs", "group"].includes(page)) { m.append(coreNote()); return; }
+  if (!core && page === "routes") m.append(coreNote());
   ({ home: renderHome, sites: () => renderSites(arg), routes: renderRoutes, group: () => renderGroup(arg), conn: renderConn, traffic: renderTraffic, ports: renderPorts,
     help: renderHelp, subs: renderSubs, settings: renderSettings, logs: renderLogs, servers: renderServers })[page]();
   window.scrollTo(0, 0);
@@ -466,10 +514,27 @@ function bigSize(bytes = 0) {
   return `${bytes.toFixed(i === 0 || bytes >= 100 ? 0 : 1)} <small>${units[i]}</small>`;
 }
 
-function renderHome() {
-  const m = main();
+// 内核没在运行：原因和操作（重新检测、启用）
+function stoppedHero(m, st) {
+  const hero = $(`<section class="card big" aria-label="运行状态"><div class="hero ${st.cls}"><div class="ring"><i></i></div>
+    <div class="txt"><h1>${esc(st.title)}</h1></div></div>${st.note ? `<div class="hero-note">${esc(st.note)}</div>` : ""}</section>`);
+  if (st.action) {
+    const b = $(`<button class="btn big primary">${st.action[0]}</button>`);
+    b.onclick = async () => {
+      b.disabled = true;
+      b.textContent = "处理中……";
+      try { await helperApi(st.action[1], { method: "POST" }); location.reload(); }
+      catch (e) { toast(e.message); b.disabled = false; b.textContent = st.action[0]; }
+    };
+    hero.querySelector(".hero").append(b);
+  }
+  m.append(hero);
+  if (helper.client) modeSection(hero);
+}
+
+// 运行状态。暂停 = 停掉 sing-box，电脑回到普通网络；面板由助手提供，停了也能打开
+function runningHero(m) {
   const tunnel = meta.mode === "tunnel";
-  // 运行状态。暂停 = 停掉 sing-box，电脑回到普通网络；面板也会跟着打不开，去本地助手的状态页重新启用
   const fb = tunnel && helper.server_fallback;
   const hero = $(`<section class="card big" aria-label="运行状态"><div class="hero ${fb ? "warn" : ""}"><div class="ring"><i></i></div>
     <div class="txt"><h1>${fb ? "临时直连" : "运行中"}</h1></div></div></section>`);
@@ -477,7 +542,7 @@ function renderHome() {
     const pause = $(`<button class="btn big">暂停</button>`);
     pause.onclick = async () => {
       if (!confirm("暂停免流并恢复原网络？")) return;
-      try { await helperApi("/pause", { method: "POST" }); location.href = helperBase() + "/"; } catch (e) { toast("暂停失败：" + e.message); }
+      try { await helperApi("/pause", { method: "POST" }); location.href = helperBase() + "/ui/"; } catch (e) { toast("暂停失败：" + e.message); }
     };
     hero.querySelector(".hero").append(pause);
   }
@@ -486,10 +551,19 @@ function renderHome() {
       IPv4 直连计费。</div>`));
   } else if (!helper.ok) {
     hero.append($(`<div class="hero-note">连不上本地助手（${esc(helperBase())}）：流量统计、规则和订阅管理暂时用不了，免流本身不受影响。${esc(helperHelp())}</div>`));
+  } else if (proxyWarn()) {
+    hero.append($(`<div class="hero-note d-bad">${esc(proxyWarn())}</div>`));
   }
   m.append(hero);
   if (helper.client) modeSection(hero);
   else hero.querySelector("h1").textContent = tunnel ? "自有服务器" : "IPv6 优先";
+}
+
+function renderHome() {
+  const m = main();
+  const tunnel = meta.mode === "tunnel";
+  const st = coreState();
+  if (st) stoppedHero(m, st); else runningHero(m);
 
   if (helper.traffic) {
     // 省下的分开算：IPv6 直连的（模式一、二都有）和经自己的服务器的（模式二）
@@ -531,6 +605,7 @@ function renderHome() {
     refresh();
     timer = setInterval(refresh, 5000);
   }
+  if (st) return;
 
   const now = $(`<section class="list split" aria-labelledby="now-h"><div class="li"><h2 id="now-h" class="grow">分流状态</h2></div></section>`);
   if (meta.clash_modes) now.firstElementChild.append(modeSwitch());
@@ -1291,7 +1366,7 @@ function pendingBar() {
     btn.textContent = "正在生成并安装……";
     try {
       const r = await applyClient();
-      toast("已应用" + (r.warnings.length ? `（${r.warnings.length} 条提示）` : ""));
+      toast((r.restarted === false && !core ? "已保存，启动后生效" : "已应用") + (r.warnings.length ? `（${r.warnings.length} 条提示）` : ""));
       if (r.warnings.length) alert("生成时的提示：\n" + r.warnings.join("\n"));
       setTimeout(() => location.reload(), 1200);
     } catch (e) {
@@ -1769,14 +1844,27 @@ function renderLogin(msg = "") {
 
 async function start() {
   if (!secret) return renderLogin();
+  try { meta = await (await fetch("groups.json", { cache: "no-store" })).json(); }
+  catch (e) { renderLogin("连接失败：" + e.message); return; }
+  // 助手提供的面板：Clash API 的地址从 /health 读（sing-box 提供时没有 /health）
   try {
-    meta = await (await fetch("groups.json", { cache: "no-store" })).json();
+    const h = await (await fetch("/health", { cache: "no-store" })).json();
+    if (h.panel) { HB = location.origin; if (h.clash_api) API = h.clash_api; }
+  } catch { }
+  await checkHelper();
+  try {
     await load();
+    core = true;
     version = (await api("/version").catch(() => ({}))).version || "";
     clashMode = (await api("/configs").catch(() => ({}))).mode || null;
-  } catch (e) { if (e.message !== "401") renderLogin("连接失败：" + e.message); return; }
-  await checkHelper();
+  } catch (e) {
+    if (e.message === "401") return;
+    if (!HB) { renderLogin("连接失败：" + e.message); return; }
+    core = false;
+    proxies = {};
+  }
   await Promise.all([loadRules(), loadClient()]);
+  if (!secret) return;  // 助手认为密钥不对，已回到登录
   document.getElementById("root").innerHTML = `<div class="app"><nav aria-label="主菜单"></nav><main><div class="wrap"></div></main></div>`;
   if (helper.client) {
     if (!helper.update?.latest && route().page !== "settings") helperApi("/update").then(syncRelease).catch(() => {});
@@ -1784,6 +1872,7 @@ async function start() {
       if (!document.hidden) helperApi("/health").then(h => syncRelease(h.update)).catch(() => {});
     }, 60000);
   }
+  setInterval(watchState, 4000);
   window.onhashchange = render;
   render();
 }

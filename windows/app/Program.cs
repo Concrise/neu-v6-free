@@ -1,4 +1,4 @@
-// 「校园网 v6 免流」的 Windows 外壳：一个窗口（里面是本机面板 http://127.0.0.1:9090/ui，用 WebView2 显示）+ 托盘图标
+// 「校园网 v6 免流」的 Windows 外壳：一个窗口（里面是本地助手提供的面板 http://127.0.0.1:9091/ui，用 WebView2 显示）+ 托盘图标
 // （运行状态、暂停 / 重新启用、今天的流量）。真正干活的是 sing-box 和本地助手（以 SYSTEM 运行的 Windows 服务），
 // 助手只在 App 存活期间运行 sing-box。和 mac/app/main.swift 做的事一样。
 using System;
@@ -26,8 +26,9 @@ namespace NeuV6Free
     static class Program
     {
         public const string Name = "校园网 v6 免流";
-        public const string Panel = "http://127.0.0.1:9090/ui/";
         public const string Helper = "http://127.0.0.1:9091/";
+        // 面板由助手提供：内核停着（未启动、暂停、冲突）也能打开
+        public const string Panel = Helper + "ui/";
         // 安装目录 = exe 所在目录（app）的上一级，默认 C:\neu-v6-free
         public static readonly string Dir = Path.GetDirectoryName(Path.GetDirectoryName(Application.ExecutablePath));
         // 窗口位置、WebView2 的数据（面板记住的密钥等）放在用户自己的目录：安装目录普通用户写不了
@@ -82,6 +83,7 @@ namespace NeuV6Free
         public static object Get(this Dictionary<string, object> d, string k) => d != null && d.TryGetValue(k, out var v) ? v : null;
         public static double Num(object o) { try { return o == null ? 0 : Convert.ToDouble(o, CultureInfo.InvariantCulture); } catch { return 0; } }
         public static string Str(string s) => js.Serialize(s);
+        public static string Ser(object o) => js.Serialize(o);
     }
 
     /// <summary>助手 /health 的结果</summary>
@@ -89,16 +91,20 @@ namespace NeuV6Free
     {
         public bool Helper, SingBox;
         public string SafeReason;  // 不为空 = 已暂停（安全模式）
+        public string Conflict;  // 不为空 = 端口或别的 TUN 冲突，内核等用户处理
         public string Fallback;  // 连不上免流服务器时，原来选的入口
         public string Version = "";
         public string Latest;  // 有新版本时的版本号
-        public bool Running => Helper && SingBox && SafeReason == null;
+        public bool Running => Helper && SingBox && SafeReason == null && Conflict == null;
 
         public static Status From(Dictionary<string, object> h)
         {
             var s = new Status { Helper = true, SingBox = h.Get("singbox") as bool? ?? false, Version = h.Get("version") as string ?? "" };
             if (h.Get("safe_mode") is Dictionary<string, object> sm) s.SafeReason = sm.Get("reason") as string ?? "已暂停";
             if (h.Get("server_fallback") is Dictionary<string, object> fb) s.Fallback = fb.Get("previous") as string ?? "";
+            if (h.Get("conflict") is Dictionary<string, object> c)
+                s.Conflict = string.Join("、", new[] { c.Get("ports") is string p ? "端口占用 " + p : null, c.Get("tun") is string t ? "其他 TUN " + t : null }
+                    .Where(x => x != null));
             if (h.Get("update") is Dictionary<string, object> u && u.Get("available") as bool? == true) s.Latest = u.Get("latest") as string;
             return s;
         }
@@ -119,14 +125,14 @@ namespace NeuV6Free
         public bool Polled;  // 第一次状态检查回来之前窗口先空着，免得闪一下出错页
         Dictionary<string, object> today;
         string busy;  // 正在暂停 / 重新启用时显示在菜单第一行
-        bool polling, quitting, checkedConflicts, sessionOpened;
-        public bool ImportOnOpen;
+        bool polling, quitting, sessionOpened;
+        string sentEnv;
 
-        bool CheckConflicts()
+        /// <summary>当前用户的代理环境，交给助手判断冲突（助手以 SYSTEM 运行，看不到用户的系统代理）。
+        /// 端口占用、别的 TUN 由助手自己查；这里只报告系统代理和正在运行的其他客户端，不拦启动</summary>
+        static Dictionary<string, object> CurrentEnv()
         {
-            if (checkedConflicts) return true;
-            checkedConflicts = true;
-            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var clients = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             var names = new[] { "clash", "flclash", "v2rayn", "mihomo", "nekoray", "nekobox", "hiddify", "sing-box", "verge-mihomo" };
             foreach (var p in Process.GetProcesses())
             {
@@ -135,22 +141,21 @@ namespace NeuV6Free
                     try
                     {
                         var name = p.ProcessName;
-                        if (names.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase))) found.Add(name);
+                        if (names.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase))) clients.Add(name);
                     }
                     catch { }
                 }
             }
+            var env = new Dictionary<string, object> { ["clients"] = clients.ToArray() };
             using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
-            if (k?.GetValue("ProxyEnable") is int enabled && enabled == 1 || k?.GetValue("AutoConfigURL") is string url && url.Length > 0)
-                found.Add("系统代理已开启");
-            if (found.Count == 0) return true;
-            var choice = MessageBox.Show("检测到 " + string.Join("、", found) +
-                "。同时启用两个 TUN 可能导致断网。请先关闭其他客户端的 TUN 和系统代理，再继续。\n\n是否启动并导入已有订阅？\n是 = 启动并导入订阅，否 = 仅启动，取消 = 退出。",
-                Program.Name, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button3);
-            if (choice == DialogResult.Cancel) { Quit(); return false; }
-            ImportOnOpen = choice == DialogResult.Yes;
-            if (ImportOnOpen) ShowWindow();
-            return true;
+            if (k?.GetValue("ProxyEnable") is int on && on == 1 && k.GetValue("ProxyServer") is string server && server.Length > 0)
+            {
+                // 「127.0.0.1:7890」或「http=127.0.0.1:7890;https=…」：取第一个地址
+                var first = server.Split(';')[0];
+                env["system_proxy"] = first.Contains("=") ? first.Substring(first.IndexOf('=') + 1) : first;
+            }
+            else if (k?.GetValue("AutoConfigURL") is string url && url.Length > 0) env["system_proxy"] = "PAC";
+            return env;
         }
 
         async Task<bool> AppSession(string action)
@@ -160,8 +165,15 @@ namespace NeuV6Free
             try
             {
                 using var proc = Process.GetCurrentProcess();
+                var body = new Dictionary<string, object> { ["pid"] = proc.Id };
+                if (action == "open")
+                {
+                    var env = CurrentEnv();
+                    body["env"] = env;
+                    sentEnv = Json.Ser(env);
+                }
                 using var req = new HttpRequestMessage(HttpMethod.Post, Program.Helper + "app/" + action)
-                    { Content = new StringContent("{\"pid\":" + proc.Id + "}") };
+                    { Content = new StringContent(Json.Ser(body)) };
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(22));
                 using var response = await slow.SendAsync(req, timeout.Token);
@@ -214,7 +226,6 @@ namespace NeuV6Free
                 if (quitting) return;
                 if (h.Get("waiting_for_app") as bool? == true)
                 {
-                    if (!CheckConflicts() || quitting) return;
                     sessionOpened = await AppSession("open");
                     if (quitting) return;
                     h = Json.Parse(await GetText("health"));
@@ -225,10 +236,12 @@ namespace NeuV6Free
                 if (h == null && busy != null) return;
                 Status = h == null ? new Status() : Status.From(h);
                 Polled = true;
+                // 系统代理、其他客户端变了：同一会话再报告一次（助手不重启内核）
+                if (sessionOpened && Json.Ser(CurrentEnv()) != sentEnv) await AppSession("open");
                 tray.Icon = icons[Status.Running ? Look.On : Status.SafeReason != null ? Look.Paused : Look.Problem];
                 var tip = Program.Name + "：" + StatusLine();
                 tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;
-                // 面板由 sing-box 提供：sing-box 起来 / 停掉时，窗口跟着换成面板 / 状态页
+                // 助手起来 / 停掉时，窗口跟着换成面板 / 出错页
                 if (form != null && !form.IsDisposed && form.Visible && form.Wanted(Status) != form.Current) form.ShowPage(Status);
                 if (form != null && !form.IsDisposed) await form.SyncSecret();
                 var t = Json.Parse(await GetText("traffic"));
@@ -255,6 +268,7 @@ namespace NeuV6Free
             var st = Status;
             if (busy != null) return busy;
             if (!st.Helper) return "本地助手没有响应（服务没装好，或正在重启）";
+            if (st.Conflict != null) return "冲突：" + st.Conflict;
             if (st.SafeReason != null) return "已暂停：" + st.SafeReason;
             if (!st.SingBox) return "sing-box 没有运行";
             return "● 正在免流";
@@ -322,7 +336,7 @@ namespace NeuV6Free
             m.Items.Add(new ToolStripSeparator());
             var open = Add(m, "打开面板", ShowWindow);
             open.Font = new Font(open.Font, FontStyle.Bold);
-            var pause = Add(m, st.Running ? "暂停（回到普通网络）" : "重新启用", TogglePause);
+            var pause = Add(m, st.Running ? "暂停（回到普通网络）" : st.Conflict != null ? "重新检测" : "重新启用", TogglePause);
             pause.Enabled = st.Helper && busy == null && (st.Running || st.SafeReason != null || !st.SingBox);
             if (st.Latest != null) Add(m, $"有新版本 {st.Latest}，去更新…", OpenUpdate);
             m.Items.Add(new ToolStripSeparator());
@@ -393,20 +407,22 @@ namespace NeuV6Free
             bool pausing = Status.Running;
             if (pausing && MessageBox.Show("sing-box 会停下，电脑回到普通网络（v4 计费）。之后在托盘图标的菜单里点「重新启用」。",
                     "暂停免流？", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-            busy = pausing ? "正在暂停……" : "正在重新启用……（要十几秒确认能上网）";
+            var action = pausing ? "pause" : Status.Conflict != null && Status.SafeReason == null ? "recheck" : "resume";
+            var failed = pausing ? "暂停失败" : action == "recheck" ? "仍有冲突" : "重新启用失败";
+            busy = pausing ? "正在暂停……" : action == "recheck" ? "正在检测……" : "正在重新启用……（要十几秒确认能上网）";
             tray.Text = busy;
             try
             {
-                var req = new HttpRequestMessage(HttpMethod.Post, Program.Helper + (pausing ? "pause" : "resume")) { Content = new StringContent("") };
+                var req = new HttpRequestMessage(HttpMethod.Post, Program.Helper + action) { Content = new StringContent("") };
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
                 using var r = await slow.SendAsync(req);
                 if (!r.IsSuccessStatusCode)
                 {
                     var err = Json.Parse(await r.Content.ReadAsStringAsync()).Get("error") as string;
-                    MessageBox.Show(err ?? $"错误 {(int)r.StatusCode}", pausing ? "暂停失败" : "重新启用失败");
+                    MessageBox.Show(err ?? $"错误 {(int)r.StatusCode}", failed);
                 }
             }
-            catch (Exception e) { MessageBox.Show(e.Message, pausing ? "暂停失败" : "重新启用失败"); }
+            catch (Exception e) { MessageBox.Show(e.Message, failed); }
             finally
             {
                 busy = null;
@@ -435,7 +451,7 @@ namespace NeuV6Free
 
     class PanelForm : Form
     {
-        public enum Page { None, Panel, Status, Error }
+        public enum Page { None, Panel, Error }
         public Page Current = Page.None;  // 窗口里现在是什么
         readonly App app;
         readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
@@ -451,7 +467,7 @@ body{font:15px/1.7 ""Segoe UI"",""Microsoft YaHei"",sans-serif;max-width:560px;m
 @media (prefers-color-scheme: dark){body{color:#e6e8ec;background:#1c1e22}}
 code{font:13px Consolas,monospace}</style>
 <h2>本地服务没有响应</h2>
-<p>sing-box 和本地助手都连不上，可能正在重启，或者没装好。这个窗口会自动重试。</p>
+<p>本地助手连不上，可能正在重启，或者没装好。这个窗口会自动重试。</p>
 <p>一直这样的话：重新运行安装程序；或者重启电脑（本地助手开机自动运行）。</p>";
 
         public PanelForm(App app)
@@ -692,10 +708,9 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
                 bool isWeb = u.Scheme == "http" || u.Scheme == "https";
                 if (isWeb && u.Host != "127.0.0.1" && u.Host != "localhost") { e.Cancel = true; Program.OpenExternal(e.Uri); }
             };
-            // 面板打不开（sing-box 刚停）：先显示出错页，下一轮状态检查再换成该显示的页面
+            // 面板打不开（助手正在重启）：先显示出错页，下一轮状态检查再换成该显示的页面
             core.NavigationCompleted += (s, e) =>
             {
-                if (e.IsSuccess && core.Source.StartsWith(Program.Panel, StringComparison.Ordinal)) app.ImportOnOpen = false;
                 if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled && Current != Page.Error)
                 {
                     Current = Page.Error;
@@ -706,7 +721,7 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
             if (pending != null) ShowPage(pending);
         }
 
-        /// <summary>面板（9090）和助手状态页（9091）各自从 localStorage 取密钥：每次建页面都填文件里的，等于自动登录。
+        /// <summary>面板（助手 9091，旧地址 9090）各自从 localStorage 取密钥：每次建页面都填文件里的，等于自动登录。
         /// 不能只在窗口建好时读一次：刚装好、刚升级时助手还没允许这个用户读文件，重新安装、重新生成配置后密钥又会换，
         /// 那样面板会一直要密钥。所以每次状态检查都再读一遍，变了就换掉脚本、重新载入正显示的页面</summary>
         public async Task SyncSecret()
@@ -723,25 +738,21 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
                     "if (location.hostname === '127.0.0.1' && ['9090', '9091'].includes(location.port)) {" +
                     $" try {{ localStorage.setItem('neu-secret', {Json.Str(secret)}); }} catch (e) {{}} }}");
                 injected = secret;
-                if (Current == Page.Panel || Current == Page.Status) core.Reload();
+                if (Current == Page.Panel) core.Reload();
             }
             catch { }
             finally { syncing = false; }
         }
 
-        public Page Wanted(Status st) => st.Helper && st.SingBox ? Page.Panel : st.Helper ? Page.Status : Page.Error;
+        public Page Wanted(Status st) => st.Helper ? Page.Panel : Page.Error;
 
-        /// <summary>sing-box 在运行就开面板，否则开助手的状态页（能看原因、重新启用）；助手也不在就给出错页</summary>
+        /// <summary>助手在就开面板（内核停着时面板显示原因和操作）；助手也不在就给出错页</summary>
         public void ShowPage(Status st)
         {
             if (!ready) { pending = st; return; }
             pending = null;
             Current = Wanted(st);
-            if (Current == Page.Panel)
-            {
-                web.CoreWebView2.Navigate(Program.Panel + (app.ImportOnOpen ? "#/subs" : ""));
-            }
-            else if (Current == Page.Status) web.CoreWebView2.Navigate(Program.Helper);
+            if (Current == Page.Panel) web.CoreWebView2.Navigate(Program.Panel);
             else web.CoreWebView2.NavigateToString(ErrorPage);
         }
 

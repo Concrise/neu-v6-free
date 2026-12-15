@@ -281,6 +281,7 @@ func consoleUser() (sid, name string) {
 type adapter struct {
 	luid        uint64
 	alias, desc string
+	ifType      uint32
 	up, gateway bool
 	addrs       []netip.Addr
 }
@@ -306,7 +307,7 @@ func adapters() []adapter {
 	var list []adapter
 	for a := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0])); a != nil; a = a.Next {
 		ad := adapter{luid: a.Luid, alias: windows.UTF16PtrToString(a.FriendlyName), desc: windows.UTF16PtrToString(a.Description),
-			up: a.OperStatus == windows.IfOperStatusUp, gateway: a.FirstGatewayAddress != nil}
+			ifType: a.IfType, up: a.OperStatus == windows.IfOperStatusUp, gateway: a.FirstGatewayAddress != nil}
 		for u := a.FirstUnicastAddress; u != nil; u = u.Next {
 			if ip, ok := netip.AddrFromSlice(u.Address.IP()); ok {
 				ad.addrs = append(ad.addrs, ip.Unmap())
@@ -319,6 +320,24 @@ func adapters() []adapter {
 
 var reVirtual = regexp.MustCompile(`(?i)Wintun|TAP-Windows|Tailscale|WireGuard|Clash|Meta|Radmin|Hyper-V|VMware|VirtualBox|ZeroTier`)
 var reVirtualAlias = regexp.MustCompile(`(?i)vEthernet|Radmin|Teredo`)
+
+// 隧道类网卡：Wintun（Clash、mihomo、sing-box 的 TUN）报 IF_TYPE_PROP_VIRTUAL；TAP、WireGuard 按描述认
+var reTunnel = regexp.MustCompile(`(?i)Wintun|TAP-Windows|WireGuard|Tunnel|Clash|Mihomo|Meta|sing-?box`)
+
+// 持有这个地址的网卡是 TUN 就返回它的名字。只在本机 sing-box 停止时用，见 foreignTun
+func tunOwning(ip netip.Addr) string {
+	for _, a := range adapters() {
+		if !a.up || !(a.ifType == 53 || reTunnel.MatchString(a.desc)) {
+			continue
+		}
+		for _, x := range a.addrs {
+			if x == ip {
+				return a.alias
+			}
+		}
+	}
+	return ""
+}
 
 // 绕过 sing-box 的探测：绑定物理网卡的地址（排除 sing-box 的 neu-v6 网卡和其他虚拟网卡）
 func physicalDialers() (v6, v4 []*net.Dialer) {

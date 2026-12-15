@@ -1,4 +1,4 @@
-// 「校园网 v6 免流」的 Mac 外壳：一个窗口（里面是本机面板 http://127.0.0.1:9090/ui）+ 菜单栏图标
+// 「校园网 v6 免流」的 Mac 外壳：一个窗口（里面是本地助手提供的面板 http://127.0.0.1:9091/ui）+ 菜单栏图标
 // （运行状态、暂停 / 重新启用、今天的流量）。真正干活的是 sing-box 和本地助手（root 服务），
 // 助手只在 App 存活期间运行 sing-box。
 // 编译：cli.js --package 用 swiftc 编出 arm64 + x86_64 合成通用二进制（见 cli.js 的 macApp），最低 macOS 13。
@@ -52,8 +52,9 @@ let titleBarScript = """
     })();
     """
 
-let PANEL = URL(string: "http://127.0.0.1:9090/ui/")!
 let HELPER = URL(string: "http://127.0.0.1:9091/")!
+// 面板由助手提供：内核停着（未启动、暂停、冲突）也能打开
+let PANEL = URL(string: "ui/", relativeTo: HELPER)!.absoluteURL
 let SHOW_NOTE = Notification.Name("io.github.concrise.neu-v6-free.show")
 
 /// 本地助手写的面板密钥（root:admin 640，管理员账户能读）。读不到就让面板自己要密钥
@@ -96,6 +97,7 @@ struct Status {
     var helper = false  // 助手有没有响应
     var singbox = false
     var safeReason: String?  // 不为空 = 已暂停（安全模式）
+    var conflict: String?  // 不为空 = 端口或别的 TUN 冲突，内核等用户处理
     var fallback: String?  // 连不上免流服务器时，原来选的入口
     var version = ""
     var latest: String?  // 有新版本时的版本号
@@ -106,11 +108,15 @@ struct Status {
         singbox = h["singbox"] as? Bool ?? false
         if let s = h["safe_mode"] as? [String: Any] { safeReason = s["reason"] as? String ?? "已暂停" }
         if let f = h["server_fallback"] as? [String: Any] { fallback = f["previous"] as? String ?? "" }
+        if let c = h["conflict"] as? [String: Any] {
+            conflict = [(c["ports"] as? String).map { "端口占用 " + $0 }, (c["tun"] as? String).map { "其他 TUN " + $0 }]
+                .compactMap { $0 }.joined(separator: "、")
+        }
         version = h["version"] as? String ?? ""
         if let u = h["update"] as? [String: Any], u["available"] as? Bool == true { latest = u["latest"] as? String }
     }
 
-    var running: Bool { helper && singbox && safeReason == nil }
+    var running: Bool { helper && singbox && safeReason == nil && conflict == nil }
 }
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate,
@@ -122,7 +128,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     var status = Status()
     var today: [String: Any]?
     var busy: String?  // 正在暂停 / 重新启用时显示在菜单第一行
-    enum Page { case none, panel, status, error }
+    enum Page { case none, panel, error }
     var shown = Page.none  // 窗口里现在是什么
     var polled = false  // 第一次状态检查回来之前窗口先空着，免得闪一下出错页
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -130,34 +136,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     var sessionOpened = false
     var opening = false
     var quitting = false
-    var checkedConflicts = false
     var relaunching = false
-    var importOnOpen = false
     var sessionSecret: String?
+    var sentEnv: [String: AnyHashable]?
 
-    func checkConflicts() -> Bool {
-        if checkedConflicts { return true }
-        checkedConflicts = true
-        let names = NSWorkspace.shared.runningApplications.compactMap { $0.localizedName }.filter {
+    /// 当前用户的代理环境，交给助手判断冲突（助手以 root 运行，看不准用户的系统代理）。
+    /// 端口占用、别的 TUN 由助手自己查；这里只报告系统代理和正在运行的其他客户端，不拦启动
+    func currentEnv() -> [String: AnyHashable] {
+        let clients = NSWorkspace.shared.runningApplications.compactMap { $0.localizedName }.filter {
             let name = $0.lowercased()
             return ["clash", "flclash", "v2ray", "surge", "shadowrocket", "mihomo", "nekoray", "sing-box", "hiddify", "stash"].contains { name.hasPrefix($0) }
         }
-        let proxy = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any]
-        let enabled = ["HTTPEnable", "HTTPSEnable", "SOCKSEnable", "ProxyAutoConfigEnable"].contains { proxy?[$0] as? Int == 1 }
-        guard enabled || !names.isEmpty else { return true }
-        let a = NSAlert()
-        a.messageText = "检测到其他代理设置或客户端"
-        let found = names + (enabled ? ["系统代理已开启"] : [])
-        a.informativeText = found.joined(separator: "、") + "。同时启用两个 TUN 可能导致断网。请先关闭其他客户端的 TUN 和系统代理，再继续。可导入已有订阅，合并节点。"
-        a.addButton(withTitle: "退出")
-        a.addButton(withTitle: "继续启动")
-        a.addButton(withTitle: "启动并导入订阅")
-        NSApp.activate(ignoringOtherApps: true)
-        let choice = a.runModal()
-        if choice == .alertFirstButtonReturn { NSApp.terminate(nil); return false }
-        importOnOpen = choice == .alertThirdButtonReturn
-        if importOnOpen { showWindow() }
-        return true
+        var env: [String: AnyHashable] = ["clients": Array(Set(clients)).sorted()]
+        let p = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] ?? [:]
+        for k in ["HTTPS", "HTTP", "SOCKS"] where p[k + "Enable"] as? Int == 1 {
+            if let host = p[k + "Proxy"] as? String, let port = p[k + "Port"] as? Int {
+                env["system_proxy"] = "\(host):\(port)"
+                break
+            }
+        }
+        if env["system_proxy"] == nil && p["ProxyAutoConfigEnable"] as? Int == 1 { env["system_proxy"] = "PAC" }
+        return env
     }
 
     func appSession(_ action: String, _ done: @escaping (Int) -> Void) {
@@ -165,7 +164,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         var req = URLRequest(url: URL(string: "app/" + action, relativeTo: HELPER)!)
         req.httpMethod = "POST"
         req.timeoutInterval = 22
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["pid": ProcessInfo.processInfo.processIdentifier])
+        var body: [String: Any] = ["pid": ProcessInfo.processInfo.processIdentifier]
+        if action == "open" {
+            let env = currentEnv()
+            body["env"] = env
+            sentEnv = env
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         req.setValue("Bearer " + secret, forHTTPHeaderField: "Authorization")
         session.dataTask(with: req) { _, resp, _ in
             DispatchQueue.main.async { done((resp as? HTTPURLResponse)?.statusCode ?? 0) }
@@ -229,7 +234,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             guard let self, !self.quitting, !self.opening else { return }
             if h?["waiting_for_app"] as? Bool == true {
                 self.opening = true
-                guard self.checkConflicts() else { return }
                 self.appSession("open") { code in
                     guard !self.quitting else { return }
                     if code == 403 {
@@ -254,6 +258,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             }
             self.status = h.map(Status.init) ?? Status()
             self.polled = true
+            // 系统代理、其他客户端变了：同一会话再报告一次（助手不重启内核）
+            if self.sessionOpened && self.currentEnv() != self.sentEnv { self.appSession("open") { _ in } }
             self.item.button?.image = self.icon(self.status.running ? .on : (self.status.safeReason != nil ? .paused : .problem))
             // 面板由 sing-box 提供：sing-box 起来 / 停掉时，窗口跟着换成面板 / 状态页
             if self.window?.isVisible == true && self.wanted != self.shown { self.load() }
@@ -322,6 +328,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         let head: String
         if let b = busy { head = b }
         else if !st.helper { head = "本地助手没有响应（服务没装好，或正在重启）" }
+        else if let c = st.conflict { head = "⚠ 冲突：\(c)" }
         else if let r = st.safeReason { head = "⏸ 已暂停：\(r)" }
         else if !st.singbox { head = "sing-box 没有运行" }
         else { head = "● 正在免流" }
@@ -334,7 +341,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         }
         menu.addItem(.separator())
         add(menu, "打开面板", #selector(openPanel), "o")
-        let pause = add(menu, st.running ? "暂停（回到普通网络）" : "重新启用", #selector(togglePause), "")
+        let pause = add(menu, st.running ? "暂停（回到普通网络）" : st.conflict != nil ? "重新检测" : "重新启用", #selector(togglePause), "")
         pause.isEnabled = st.helper && busy == nil && (st.running || st.safeReason != nil || !st.singbox)
         if let v = st.latest { add(menu, "有新版本 \(v)，去更新…", #selector(openUpdate), "") }
         menu.addItem(.separator())
@@ -381,8 +388,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             NSApp.activate(ignoringOtherApps: true)
             if a.runModal() != .alertFirstButtonReturn { return }
         }
-        busy = pausing ? "正在暂停……" : "正在重新启用……（要十几秒确认能上网）"
-        var req = URLRequest(url: URL(string: pausing ? "pause" : "resume", relativeTo: HELPER)!)
+        let action = pausing ? "pause" : (status.conflict != nil && status.safeReason == nil ? "recheck" : "resume")
+        busy = pausing ? "正在暂停……" : action == "recheck" ? "正在检测……" : "正在重新启用……（要十几秒确认能上网）"
+        var req = URLRequest(url: URL(string: action, relativeTo: HELPER)!)
         req.httpMethod = "POST"
         req.httpBody = Data()
         req.timeoutInterval = 120
@@ -393,7 +401,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             DispatchQueue.main.async {
                 self.busy = nil
                 self.poll()
-                if code != 200 { self.alert(pausing ? "暂停失败" : "重新启用失败", msg ?? err?.localizedDescription ?? "错误 \(code)") }
+                if code != 200 { self.alert(pausing ? "暂停失败" : action == "recheck" ? "仍有冲突" : "重新启用失败", msg ?? err?.localizedDescription ?? "错误 \(code)") }
             }
         }.resume()
     }
@@ -432,7 +440,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         let conf = WKWebViewConfiguration()
         conf.userContentController.addUserScript(
             WKUserScript(source: titleBarScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        // 面板（9090）和助手状态页（9091）各自从 localStorage 取密钥：每次都填文件里的，等于自动登录。
+        // 面板（助手 9091，旧地址 9090）各自从 localStorage 取密钥：每次都填文件里的，等于自动登录。
         // 不能只在没存时填：重新安装后密钥换了，存着的旧密钥会让面板先要密钥
         if let s = sessionSecret ?? panelSecret(), let js = try? JSONSerialization.data(withJSONObject: [s]),
             let arr = String(data: js, encoding: .utf8)
@@ -476,16 +484,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         load()
     }
 
-    /// sing-box 在运行就开面板，否则开助手的状态页（能看原因、重新启用）；助手也不在就给出错页
-    var wanted: Page { status.helper && status.singbox ? .panel : (status.helper ? .status : .error) }
+    /// 助手在就开面板（内核停着时面板显示原因和操作）；助手也不在就给出错页
+    var wanted: Page { status.helper ? .panel : .error }
 
     func load() {
         guard web != nil, polled else { return }
         shown = wanted
         switch shown {
-        case .panel:
-            web.load(URLRequest(url: importOnOpen ? URL(string: "#/subs", relativeTo: PANEL)! : PANEL))
-        case .status: web.load(URLRequest(url: HELPER))
+        case .panel: web.load(URLRequest(url: PANEL))
         default: web.loadHTMLString(errorPage, baseURL: nil)
         }
     }
@@ -497,17 +503,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         @media (prefers-color-scheme: dark){body{color:#e6e8ec;background:#1c1e22}}
         code{font:13px ui-monospace,Menlo,monospace}</style>
         <h2>本地服务没有响应</h2>
-        <p>sing-box 和本地助手都连不上，可能正在重启，或者没装好。这个窗口会自动重试。</p>
+        <p>本地助手连不上，可能正在重启，或者没装好。这个窗口会自动重试。</p>
         <p>一直这样的话：重新运行安装包；或在终端运行
         <code>sudo launchctl kickstart -k system/local.neu-v6-free</code>。</p>
         """
 
-    func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
-        if w.url?.port == PANEL.port { importOnOpen = false }
-    }
-
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
-        // 面板打不开（sing-box 刚停）：先显示出错页，下一轮状态检查再换成该显示的页面
+        // 面板打不开（助手正在重启）：先显示出错页，下一轮状态检查再换成该显示的页面
         shown = .error
         w.loadHTMLString(errorPage, baseURL: nil)
     }

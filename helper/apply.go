@@ -29,12 +29,7 @@ var safeName = regexp.MustCompile(`^[\w.!+-]+$`)
 func (h *Helper) installDefaults() obj {
 	c := h.conf()
 	clash := getObj(getObj(c.Raw, "experimental"), "clash_api")
-	var main obj
-	for _, in := range getList(c.Raw, "inbounds") {
-		if m, ok := in.(map[string]any); ok && getStr(m, "tag") == "main" {
-			main = m
-		}
-	}
+	main := mainInbound(c.Raw)
 	rulesDir := h.p.Rules()
 	for _, rs := range getList(getObj(c.Raw, "route"), "rule_set") {
 		m, _ := rs.(map[string]any)
@@ -47,15 +42,12 @@ func (h *Helper) installDefaults() obj {
 	if panelDir == "" {
 		panelDir = h.p.Panel()
 	}
-	listen, mainPort := getStr(main, "listen"), int(getNum(main, "listen_port"))
+	listen := getStr(main, "listen")
 	if listen == "" {
 		listen = "127.0.0.1"
 	}
-	if mainPort == 0 {
-		mainPort = 10808
-	}
 	d := obj{"platform": platformName, "clash_api": getStr(clash, "external_controller"), "clash_api_secret": c.Secret,
-		"listen": listen, "main_port": mainPort, "traffic_port": h.port}
+		"listen": listen, "main_port": mainPort(c.Raw), "traffic_port": h.port}
 	if platformName == "windows" {
 		d["windows_panel_dir"], d["windows_rules_dir"] = slash(panelDir), slash(rulesDir)
 	} else {
@@ -236,9 +228,8 @@ func (h *Helper) applyDir(src string) (result obj, applyErr error) {
 	}
 	h.ctl.Lock()
 	defer h.ctl.Unlock()
-	if h.waitingForApp() {
-		return nil, bad("请打开桌面 App 后再应用配置")
-	}
+	// 开始时内核就不该运行（没打开 App、有冲突）：只换文件。应用到一半 App 退出则照旧撤回
+	wasIdle := h.idle()
 	// groups.json 决定面板显示的模式和分组。和内核配置一起提交，检查失败时保持一致。
 	if err := installPanelAndRules(src, h.p, false); err != nil {
 		return nil, err
@@ -263,7 +254,7 @@ func (h *Helper) applyDir(src string) (result obj, applyErr error) {
 		return nil, err
 	}
 	protect(backup)
-	if h.waitingForApp() {
+	if !wasIdle && h.waitingForApp() {
 		return nil, bad("App 已退出，配置未应用")
 	}
 	groups := filepath.Join(h.p.Panel(), "groups.json")
@@ -329,14 +320,26 @@ func (h *Helper) applyDir(src string) (result obj, applyErr error) {
 		h.applyRules(c, h.loadRules(c))
 		h.rulesMu.Unlock()
 	}
-	if h.noSB { // 开发调试：配置换好就行
-		return obj{"ok": true, "restarted": false, "helper_updated": false, "server_fallback": h.fallback()}, nil
+	// 开发调试，或者内核本来就不该运行：配置换好就行，下次启动内核时用上。
+	// sing-box check 已经通过；真正连不连得上要等启动后的自检，那时失败会进安全模式，不会一直断网
+	notStarted := func() (obj, error) {
+		var c any
+		if x := h.conflict.Load(); x != nil {
+			c = x
+		}
+		return obj{"ok": true, "restarted": false, "helper_updated": false, "server_fallback": h.fallback(), "conflict": c}, nil
+	}
+	if h.noSB || wasIdle {
+		return notStarted()
 	}
 	// 更新配置 = 重新启用
 	if h.waitingForApp() {
 		err = bad("App 已退出")
 	} else if h.safeMode() != nil {
 		err = h.leaveSafeMode()
+		if err == nil && h.conflict.Load() != nil {
+			return notStarted()
+		}
 	} else {
 		err = h.sb.start()
 		h.firstCheck = true

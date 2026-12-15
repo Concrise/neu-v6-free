@@ -249,9 +249,9 @@ func install(o installOpts) int {
 	if h != nil && h["server_fallback"] != nil {
 		say("注意：当前网络连不上免流服务器，已自动改走「不用服务器」（经服务器的流量改为直连，IPv4 计费）。回到能连上服务器的网络后会自动切回。")
 	}
-	say("万一以后上不了网：本地助手会自动暂停 sing-box；也可以打开 http://127.0.0.1:%d/ 手动暂停或重新启用。", port)
+	say("万一以后上不了网：本地助手会自动暂停 sing-box；也可以在面板里手动暂停或重新启用。")
 	say("")
-	say("面板：http://127.0.0.1:9090/ui")
+	say("面板：http://127.0.0.1:%d/ui", port)
 	if secret != "" && !desktop {
 		say("面板密钥：%s（App 会自动登录；用浏览器打开面板时要用）", secret)
 	}
