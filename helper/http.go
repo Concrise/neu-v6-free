@@ -151,7 +151,7 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		uv := h.updateView()
 		h.reply(w, r, 200, obj{"ok": true, "rules": len(c.Targets) > 0, "traffic": true, "apply": true, "client": true, "panel": true,
-			"profile_rev": h.profileRev.Load(), "desktop": h.desktop, "waiting_for_app": h.waitingForApp(), "singbox": running, "tun": running && tunUp(c.TunName),
+			"profile_rev": h.profileRev.Load(), "desktop": h.desktop, "waiting_for_app": h.waitingForApp(), "singbox": running, "tun": running && tunUp(c),
 			"safe_mode": safe, "conflict": conflict, "env": env, "server_fallback": fb, "clash_api": c.API, "main_port": mainPort(c.Raw),
 			"server_checked": h.serverChecked.Load(), "version": h.currentVersion(), "helper": version,
 			"update": obj{"latest": uv["latest"], "available": uv["available"]}})

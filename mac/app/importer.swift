@@ -35,7 +35,7 @@ enum Importer {
     /// profiles 目录里的配置文件：只认简单文件名，不跟随子目录
     static func profileFiles(_ dir: URL, _ b: Budget) -> [String: String] {
         var out: [String: String] = [:]
-        guard (try? FileManager.default.attributesOfItem(atPath: dir.path)[.type] as? FileAttributeType) == .typeDirectory else { return out }
+        guard isDirectory(dir) else { return out }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         for n in names.sorted() where n.range(of: #"^[A-Za-z0-9_.-]+\.ya?ml$"#, options: .regularExpression) != nil {
             if let t = read(dir.appendingPathComponent(n), b) { out[n] = t }
@@ -43,7 +43,12 @@ enum Importer {
         return out
     }
 
+    static func isDirectory(_ dir: URL) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: dir.path)[.type] as? FileAttributeType) == .typeDirectory
+    }
+
     static func clashVerge(_ dir: URL) -> [String: Any]? {
+        guard isDirectory(dir) else { return nil }
         let index = dir.appendingPathComponent("profiles.yaml")
         guard FileManager.default.fileExists(atPath: index.path) else { return nil }
         var c: [String: Any] = ["id": "cvr", "name": "Clash Verge Rev"]
@@ -56,6 +61,7 @@ enum Importer {
 
     /// FlClash 0.8.92 起订阅列表在 database.sqlite；更早的版本只有 profiles/*.yaml（按节点快照导入）
     static func flClash(_ dir: URL) -> [String: Any]? {
+        guard isDirectory(dir) else { return nil }
         let fm = FileManager.default
         let profiles = dir.appendingPathComponent("profiles"), db = dir.appendingPathComponent("database.sqlite")
         guard fm.fileExists(atPath: profiles.path) || fm.fileExists(atPath: db.path) else { return nil }

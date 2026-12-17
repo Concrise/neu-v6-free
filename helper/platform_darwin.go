@@ -40,7 +40,6 @@ func openLog(p Paths)                                {} // launchd 把标准输�
 func setRegisteredVersion(string)                    {}
 func fixWeakHost(Paths)                              {}
 func restoreWeakHost(Paths)                          {}
-func tunUp(string) bool                              { return true }
 func grantSecretLoop(Paths)                          {}
 func cleanOldFiles(Paths)                            {}
 func installExtras(string, Paths)                    {}
@@ -85,7 +84,42 @@ func publishSecret(p Paths, secret string) {
 	os.Rename(tmp, f)
 }
 
-// 持有这个地址的网卡是 TUN（utun*）就返回它的名字。只在本机 sing-box 停止时用，见 foreignTun
+// macOS 动态分配 utun 编号。按配置中的本地地址核对，避免把其他 VPN 的网卡当成自己的。
+func tunUp(c *Conf) bool {
+	return macTunReady(c.Raw, tunOwning)
+}
+
+func macTunReady(raw obj, owner func(netip.Addr) string) bool {
+	for _, inbound := range getList(raw, "inbounds") {
+		m, _ := inbound.(obj)
+		if getStr(m, "type") != "tun" {
+			continue
+		}
+		name := getStr(m, "interface_name")
+		addresses := getList(m, "address")
+		if single := getStr(m, "address"); single != "" {
+			addresses = []any{single}
+		}
+		found := false
+		for _, v := range addresses {
+			s, _ := v.(string)
+			prefix, err := netip.ParsePrefix(s)
+			if err != nil {
+				continue
+			}
+			if actual := owner(prefix.Addr().Unmap()); actual != "" && (name == "" || name == actual) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true // 无 TUN 的命令行配置不需要等待虚拟网卡
+}
+
+// 返回持有指定地址且已启用的 utun 网卡名。
 func tunOwning(ip netip.Addr) string {
 	ifs, _ := net.Interfaces()
 	for _, ifc := range ifs {
@@ -172,13 +206,19 @@ func installApp(pkg string, _ Paths) error {
 	dest := filepath.Join("/Applications", appName)
 	tmp := filepath.Join("/Applications", ".neu-v6-free-app.new")
 	os.RemoveAll(tmp)
+	defer os.RemoveAll(tmp)
 	if out, err := exec.Command("/usr/bin/ditto", src, tmp).CombinedOutput(); err != nil {
 		return bad("复制 App 失败：%s", strings.TrimSpace(string(out)))
 	}
-	exec.Command("/usr/sbin/chown", "-R", "root:wheel", tmp).Run()
-	bins, _ := filepath.Glob(filepath.Join(tmp, "Contents", "MacOS", "*"))
-	for _, f := range bins {
-		os.Chmod(f, 0o755)
+	if out, err := exec.Command("/usr/sbin/chown", "-R", "root:wheel", tmp).CombinedOutput(); err != nil {
+		return bad("设置 App 权限失败：%v %s", err, strings.TrimSpace(string(out)))
+	}
+	exe := filepath.Join(tmp, "Contents", "MacOS", selfName)
+	if info, err := os.Lstat(exe); err != nil || !info.Mode().IsRegular() {
+		return bad("安装包缺少桌面程序")
+	}
+	if err := os.Chmod(exe, 0o755); err != nil {
+		return err
 	}
 	old := filepath.Join("/Applications", ".neu-v6-free-app.old")
 	os.RemoveAll(old)
@@ -187,7 +227,17 @@ func installApp(pkg string, _ Paths) error {
 			return err
 		}
 	}
+	return activateApp(tmp, dest, old)
+}
+
+// 旧版已移到 old。若新版无法就位，先恢复原来的启动路径。
+func activateApp(tmp, dest, old string) error {
 	if err := os.Rename(tmp, dest); err != nil {
+		if exists(old) {
+			if restore := os.Rename(old, dest); restore != nil {
+				return bad("安装 App 失败：%v，恢复旧版失败：%v", err, restore)
+			}
+		}
 		return err
 	}
 	os.RemoveAll(old)

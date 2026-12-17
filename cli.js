@@ -266,6 +266,31 @@ function addSum(out, file) {
 
 const APP_NAME = "校园网 v6 免流.app";
 
+// 验证最终交付文件。pkgbuild 返回成功仍可能有文件写入警告，必须检查实际内容和可执行权限。
+function verifyMacPackage(file, root, scripts) {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "neu-pkg-check-"));
+  try {
+    const expanded = path.join(temp, "expanded");
+    execFileSync("pkgutil", ["--expand-full", file, expanded]);
+    const core = path.join(expanded, "neu-v6-free-core.pkg");
+    const payload = path.join(core, "Payload");
+    const pkg = path.join(payload, "usr/local/libexec/neu-v6-free/package");
+    const post = path.join(core, "Scripts/postinstall");
+    execFileSync("diff", ["-qr", root, payload], { stdio: "inherit" });
+    execFileSync("cmp", [path.join(scripts, "postinstall"), post]);
+    fs.accessSync(post, fs.constants.X_OK);
+    execFileSync("codesign", ["--verify", "--deep", "--strict", path.join(pkg, APP_NAME)]);
+    for (const bin of ["sing-box", "neu-v6-free", APP_NAME + "/Contents/MacOS/neu-v6-free"]) {
+      const f = path.join(pkg, bin);
+      fs.accessSync(f, fs.constants.X_OK);
+      const archs = execFileSync("lipo", ["-archs", f], { encoding: "utf8" }).trim().split(/\s+/);
+      if (!archs.includes("arm64") || !archs.includes("x86_64")) throw new Error("缺少 macOS 架构：" + bin);
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 /**
  * 本地助手兼安装程序（helper/，Go）：mac 是 arm64 + x86_64 通用二进制，windows 是 x64（ARM64 的 Windows 能模拟运行 x64）。
  * 有 go 就在本机编（几秒钟）；没有就按当前提交下载 GitHub Actions 编好的（.github/workflows/windows-app.yml）。
@@ -473,6 +498,7 @@ async function packageExtras(platform, dir, out) {
     const dist = path.join(res, "distribution.xml");
     fs.writeFileSync(dist, fs.readFileSync(path.join(ROOT, "mac/pkg/distribution.xml"), "utf8").replaceAll("__VERSION__", VERSION));
     execFileSync("productbuild", ["--quiet", "--distribution", dist, "--resources", res, "--package-path", comp, path.join(out, `${base}.pkg`)]);
+    verifyMacPackage(path.join(out, base + ".pkg"), root, scripts);
     // 打包用的 App 副本（zip 和 .pkg 里都已经有了）：从系统登记里注销再删掉，免得启动台、「应用程序」里出现两个「校园网 v6 免流」
     const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
     for (const a of [path.join(dir, APP_NAME), path.join(pkgDir, APP_NAME)]) {

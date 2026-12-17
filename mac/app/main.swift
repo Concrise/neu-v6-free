@@ -61,7 +61,10 @@ let SHOW_NOTE = Notification.Name("io.github.concrise.neu-v6-free.show")
 func panelSecret() -> String? {
     var dirs = ["/usr/local/etc/neu-v6-free"]
     if let more = try? FileManager.default.contentsOfDirectory(atPath: "/usr/local/etc") {
-        dirs += more.sorted().map { "/usr/local/etc/" + $0 }
+        // 兼容改名安装，只读取带本项目助手面板的目录。
+        dirs += more.sorted().map { "/usr/local/etc/" + $0 }.filter {
+            FileManager.default.fileExists(atPath: $0 + "/panel/groups.json")
+        }
     }
     for d in dirs {
         if let s = try? String(contentsOfFile: d + "/panel-secret", encoding: .utf8) {
@@ -96,6 +99,7 @@ func bytes(_ n: Double) -> String {
 struct Status {
     var helper = false  // 助手有没有响应
     var singbox = false
+    var tunReady = false
     var safeReason: String?  // 不为空 = 已暂停（安全模式）
     var conflict: String?  // 不为空 = 端口或别的 TUN 冲突，内核等用户处理
     var fallback: String?  // 连不上免流服务器时，原来选的入口
@@ -106,6 +110,7 @@ struct Status {
     init(_ h: [String: Any]) {
         helper = true
         singbox = h["singbox"] as? Bool ?? false
+        tunReady = h["tun"] as? Bool ?? singbox
         if let s = h["safe_mode"] as? [String: Any] { safeReason = s["reason"] as? String ?? "已暂停" }
         if let f = h["server_fallback"] as? [String: Any] { fallback = f["previous"] as? String ?? "" }
         if let c = h["conflict"] as? [String: Any] {
@@ -116,7 +121,7 @@ struct Status {
         if let u = h["update"] as? [String: Any], u["available"] as? Bool == true { latest = u["latest"] as? String }
     }
 
-    var running: Bool { helper && singbox && safeReason == nil && conflict == nil }
+    var running: Bool { helper && singbox && tunReady && safeReason == nil && conflict == nil }
 }
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate,
@@ -138,6 +143,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     var quitting = false
     var relaunching = false
     var sessionSecret: String?
+    var injectedSecret: String?
     var sentEnv: [String: AnyHashable]?
 
     /// 当前用户的代理环境，交给助手判断冲突（助手以 root 运行，看不准用户的系统代理）。
@@ -261,8 +267,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
             // 系统代理、其他客户端变了：同一会话再报告一次（助手不重启内核）
             if self.sessionOpened && self.currentEnv() != self.sentEnv { self.appSession("open") { _ in } }
             self.item.button?.image = self.icon(self.status.running ? .on : (self.status.safeReason != nil ? .paused : .problem))
-            // 面板由 sing-box 提供：sing-box 起来 / 停掉时，窗口跟着换成面板 / 状态页
-            if self.window?.isVisible == true && self.wanted != self.shown { self.load() }
+            // 重装或更换密钥后，已打开的窗口也要重新登录。
+            let changed = self.status.helper && self.syncPanelSecret()
+            if self.window?.isVisible == true && (changed || self.wanted != self.shown) { self.load() }
+            else if changed { self.shown = .none }
             self.relaunchIfUpdated()
         }
         getJSON("traffic") { [weak self] t in
@@ -326,7 +334,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         let o = m.frameInfo.securityOrigin
         guard m.frameInfo.isMainFrame, o.protocol == "http", o.host == HELPER.host, o.port == HELPER.port ?? 0,
-            m.frameInfo.request.url?.path.hasPrefix("/ui") == true, m.body as? String == "import:scan"
+            m.frameInfo.request.url?.absoluteString.hasPrefix(PANEL.absoluteString) == true,
+            m.body as? String == "import:scan"
         else { return }
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Importer.scan()
@@ -349,6 +358,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         else if let c = st.conflict { head = "⚠ 冲突：\(c)" }
         else if let r = st.safeReason { head = "⏸ 已暂停：\(r)" }
         else if !st.singbox { head = "sing-box 没有运行" }
+        else if !st.tunReady { head = "正在启动 TUN…" }
         else { head = "● 正在免流" }
         info(menu, head)
         if st.running, st.fallback != nil { info(menu, "连不上免流服务器，暂时走「不用服务器」，能连上后自动切回") }
@@ -445,6 +455,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
 
     func showWindow() {
         if window == nil { makeWindow() }
+        else if shown != wanted { load() }
         NSApp.setActivationPolicy(.regular)  // 开着窗口时在程序坞里有图标
         window!.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -454,14 +465,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         NSApp.setActivationPolicy(.accessory)  // 关掉窗口后只留菜单栏图标
     }
 
-    func makeWindow() {
-        let conf = WKWebViewConfiguration()
-        conf.userContentController.addUserScript(
+    @discardableResult
+    func syncPanelSecret(force: Bool = false) -> Bool {
+        guard let web else { return false }
+        let secret = sessionSecret ?? panelSecret()
+        guard force || secret != injectedSecret else { return false }
+        injectedSecret = secret
+        let controller = web.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.addUserScript(
             WKUserScript(source: titleBarScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        conf.userContentController.add(self, name: "neu")
         // 只给助手面板注入密钥，内核端口可能由其他程序占用。
         // 不能只在没存时填：重新安装后密钥换了，存着的旧密钥会让面板先要密钥
-        if let s = sessionSecret ?? panelSecret(), let js = try? JSONSerialization.data(withJSONObject: [s]),
+        if let s = secret, let js = try? JSONSerialization.data(withJSONObject: [s]),
             let arr = String(data: js, encoding: .utf8)
         {
             let src = """
@@ -469,10 +485,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
                   try { localStorage.setItem("neu-secret", \(arr)[0]); } catch (e) {}
                 }
                 """
-            conf.userContentController.addUserScript(
+            controller.addUserScript(
                 WKUserScript(source: src, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        return true
+    }
+
+    func makeWindow() {
+        let conf = WKWebViewConfiguration()
+        conf.userContentController.add(self, name: "neu")
         web = WKWebView(frame: .zero, configuration: conf)
+        syncPanelSecret(force: true)
         web.navigationDelegate = self
         web.uiDelegate = self
         web.setValue(false, forKey: "drawsBackground")  // 加载前不闪白
@@ -528,6 +551,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         """
 
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
+        if (e as NSError).code == NSURLErrorCancelled || w !== web { return }
         // 面板打不开（助手正在重启）：先显示出错页，下一轮状态检查再换成该显示的页面
         shown = .error
         w.loadHTMLString(errorPage, baseURL: nil)

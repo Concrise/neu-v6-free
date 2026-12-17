@@ -13,7 +13,7 @@ macOS 桌面版由 App 控制网络接管，后台助手随系统启动。只有
 安装程序会：
 
 - 装好自带的 sing-box（1.13.21 官方版，Intel 和 Apple 芯片通用），装到 `/usr/local/{libexec,etc,var}/neu-v6-free`，注册后台助手；
-- 生成随机的面板密钥，自检能不能上网，不通就暂停 sing-box、电脑回到普通网络（会弹窗说明原因，完整记录在 `/var/log/neu-v6-free-install.log`）；
+- 生成随机的面板密钥，自检能不能上网，不通就暂停 sing-box、电脑回到普通网络（在「概览」查看原因，完整记录在 `/var/log/neu-v6-free-install.log`）；
 - 在「应用程序」里装好「校园网 v6 免流」App 并打开：窗口里是面板（自动登录，暂停时仍可管理订阅），
   菜单栏有 v6 图标（实心 = 正在免流，空心 = 已暂停，感叹号 = 出问题），菜单里能暂停 / 重新启用、看今天的流量、设开机自动打开；
   关掉窗口只留菜单栏图标，退出 App 恢复普通网络。App 要 macOS 13 以上；面板也能用浏览器打开 `http://127.0.0.1:9091/ui`。
@@ -97,8 +97,8 @@ sudo mac/install.sh       # 只有这一次要 sudo
 ## 卸载
 
 ```bash
-sudo mac/uninstall.sh            # 保留「我的规则」和流量统计，重新安装后接着用
-sudo mac/uninstall.sh --purge    # 全部删除
+sudo /usr/local/libexec/neu-v6-free/neu-v6-free uninstall          # 保留设置、订阅、规则和统计
+sudo /usr/local/libexec/neu-v6-free/neu-v6-free uninstall --purge  # 全部删除
 ```
 
 卸载后 TUN 随之撤销，可以重新打开其他代理软件。

@@ -367,7 +367,8 @@ func flushDNS() {
 	}
 }
 
-func tunUp(name string) bool {
+func tunUp(c *Conf) bool {
+	name := c.TunName
 	if name == "" {
 		return true
 	}

@@ -23,6 +23,11 @@ jobs:
           go-version-file: go.mod
       - name: 检查配置生成逻辑
         run: node --test lib/*.test.js
+      - name: 检查 macOS 客户端和安装脚本
+        run: |
+          swiftc -typecheck mac/app/main.swift mac/app/importer.swift
+          bash -n mac/pkg/postinstall
+          xmllint --noout mac/pkg/distribution.xml
       - name: 检查、编译
         run: |
           v=$(node -p 'require("./package.json").version')

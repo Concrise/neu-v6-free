@@ -140,7 +140,7 @@ func (s *SingBox) stop() {
 }
 
 // ---------- 安全模式 ----------
-// 停掉 sing-box（TUN 随之撤销，电脑回到普通网络），记下原因；重启电脑后也保持，直到手动重新启用或更新配置
+// 停掉 sing-box（TUN 随之撤销，电脑回到普通网络），记下原因；重启电脑后也保持，直到手动重新启用或重新安装
 
 type SafeMode struct {
 	Since  string `json:"since"`
@@ -180,7 +180,7 @@ func (h *Helper) waitNet(seconds int) string {
 		if !waitFor(h.networkContext(), 4*time.Second) {
 			return "stopped"
 		}
-		if !tunUp(h.conf().TunName) {
+		if !tunUp(h.conf()) {
 			continue
 		}
 		if st = netState(h.networkContext()); st == "ok" {
