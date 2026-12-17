@@ -72,7 +72,11 @@ func (h *Helper) openAppSession(pid int, env *appEnv) error {
 	if h.safeMode() != nil {
 		return nil
 	}
-	return h.startOrBlock()
+	err := h.startOrBlock()
+	if err == nil && h.conflict.Load() == nil {
+		go h.applyPendingSoon(s)
+	}
+	return err
 }
 
 // 同时检查进程创建时间，避免 PID 复用。系统休眠、菜单展开及界面卡顿不会误判为退出。

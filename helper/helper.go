@@ -23,6 +23,7 @@ type Helper struct {
 	conflict atomic.Pointer[Conflict] // 端口或 TUN 冲突，内核等用户处理；只在内存里，见 conflict.go
 	ctl      sync.Mutex               // 改动 sing-box 状态的操作（更新配置、暂停、重新启用、看护、自动更新）一次只做一件
 	rulesMu  sync.Mutex
+	profMu   sync.Mutex // profile.json 的读改写（面板保存、订阅后台更新）
 	sb       *SingBox
 	traffic  *Traffic
 
@@ -137,6 +138,7 @@ func runHelper(p Paths, port int, noSB bool, stop <-chan struct{}) int {
 	go h.serve(ln)
 	go h.traffic.run()
 	go h.updateChecker()
+	go h.subUpdater()
 	go grantSecretLoop(p)
 	if !noSB {
 		go h.supervise()

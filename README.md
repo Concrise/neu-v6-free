@@ -84,7 +84,7 @@
 
 面板 `http://127.0.0.1:9091/ui`：
 
-1. **📦 订阅与节点**：粘贴机场订阅链接，或者粘贴节点链接。它们都是「落地」，在「国外网站」和 AI、YouTube 等分组里选用。用过 Clash Verge Rev、FlClash 的，在「导入」里点「检测」，预览后勾选导入订阅和节点（只读取，不修改它们的配置；合并、脚本等增强配置不迁移）。
+1. **📦 订阅与节点**：粘贴机场订阅链接，或者粘贴节点链接。它们都是「落地」，在「国外网站」和 AI、YouTube 等分组里选用。用过 Clash Verge Rev、FlClash 的，在「导入」里点「检测」，预览后勾选导入订阅和节点（只读取，不修改它们的配置；合并、脚本等增强配置不迁移）。订阅默认每 12 小时由本地助手在后台更新（可改或关闭），下载失败保留原有节点；节点有变化时显示「待应用」，下次打开 App 时自动应用，用着的时候不会因此断网。
 2. **有自己的双栈服务器（第二部分）**：服务器上运行 [server/setup.sh](server/setup.sh)，在「概览 → 自有服务器 → 添加服务器」中粘贴脚本输出，点击「保存服务器」，再选择「自有服务器」。
 3. 点页面上方的「**应用**」：生成新配置、检查、重启 sing-box；新配置上不了网会自动换回旧的。
 
@@ -171,7 +171,7 @@ helper/             本地助手（Go，单个程序，不依赖任何东西）�
 mac/                macOS 安装 / 更新 / 卸载的包装脚本；pkg/ 是 .pkg 安装程序的资源，app/ 是 App（Swift）
 windows/            Windows 安装 / 更新 / 卸载的 .bat；installer.nsi 是 setup.exe 的 NSIS 脚本，
                     app/ 是 App（C# + WebView2，在 GitHub Actions 上编译：.github/workflows/windows-app.yml）
-licenses/           随安装程序附带的第三方许可证（sing-box 的 GPLv3 全文）
+licenses/           随安装程序附带的第三方许可证（sing-box 的 GPLv3 全文、本地助手用到的 Go 模块）
 server/setup.sh     第二部分的服务器一键部署脚本
 web/                网页生成器
 docs/               文档

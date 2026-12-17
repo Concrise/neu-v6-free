@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -75,18 +76,6 @@ func (h *Helper) profileView() []byte {
 	return []byte(`{"profile":` + string(p) + `,"defaults":` + string(marshal(h.installDefaults())) + `}`)
 }
 
-func (h *Helper) saveProfile(text []byte) error {
-	var o map[string]any
-	if json.Unmarshal(text, &o) != nil || o == nil {
-		return bad("设置的格式不对")
-	}
-	if err := writeAtomic(h.p.Profile(), text, 0o600); err != nil {
-		return err
-	}
-	protect(h.p.Profile())
-	return nil
-}
-
 type download struct {
 	status                int
 	userinfo, disposition string
@@ -104,6 +93,10 @@ func fetchURL(u string, limit int64, ua string) (*download, error) {
 	req.Header.Set("User-Agent", ua)
 	resp, err := downloadClient.Do(req)
 	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) { // 报错里不带链接：订阅地址含 token，会显示在面板上
+			err = ue.Err
+		}
 		return nil, bad("下载失败：%v", err)
 	}
 	defer resp.Body.Close()

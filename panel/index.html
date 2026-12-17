@@ -1298,18 +1298,17 @@ function renderHelp() {
 }
 
 // ---------- 客户端：订阅与节点、设置、日志 ----------
-// 订阅、手动节点、设置存在本地助手的 profile.json；改完在面板里用 lib/build.js 生成配置，交给助手的 /apply 检查、安装（不通自动换回）
-const LIB_FILES = ["js-yaml.mjs", "groups.js", "convert.js", "subscription.js", "build.js", "import.js"];
-// 和这次安装绑定的设置：总以助手报的为准，面板里改不了
-const FORCED = ["clash_api", "clash_api_secret", "panel_dir", "rules_dir", "windows_panel_dir", "windows_rules_dir", "traffic_port"];
+// 订阅、手动节点、设置存在本地助手的 profile.json；改完在面板里用 lib/profile.js 生成配置，交给助手的 /apply 检查、安装（不通自动换回）。
+// 助手在后台更新订阅时用的是同一份 lib（goja），两边生成的配置一致
+const LIB_FILES = ["js-yaml.mjs", "groups.js", "convert.js", "subscription.js", "build.js", "import.js", "profile.js"];
 let neuLib = null, client = null, logWs = null, clashMode = null;
 
 async function lib() {
   if (neuLib) return neuLib;
   // sing-box 发文件不带 Cache-Control：先把缓存里可能是旧版的生成器换掉再加载
   await Promise.all(LIB_FILES.map((f) => fetch("lib/" + f, { cache: "reload" }).catch(() => { })));
-  const [b, s, c] = await Promise.all([import("./lib/build.js"), import("./lib/subscription.js"), import("./lib/convert.js")]);
-  return (neuLib = { ...b, ...s, ...c });
+  const [b, s, c, p] = await Promise.all([import("./lib/build.js"), import("./lib/subscription.js"), import("./lib/convert.js"), import("./lib/profile.js")]);
+  return (neuLib = { ...b, ...s, ...c, ...p });
 }
 
 async function loadClient() {
@@ -1318,7 +1317,15 @@ async function loadClient() {
   try { client = await helperApi("/profile"); } catch (e) { helper.error = e.message; }
 }
 const prof = () => client?.profile;
-async function saveProfile() { await helperApi("/profile", { method: "PUT", body: JSON.stringify(client.profile) }); }
+// 助手在后台更新订阅时也会改设置：带着读到的版本号保存，版本对不上（409）就重新读取，不覆盖后台的更新
+async function saveProfile() {
+  const r = await fetch(helperBase() + "/profile", { method: "PUT", cache: "no-store", body: JSON.stringify(client.profile),
+    headers: { Authorization: "Bearer " + secret, "Content-Type": "application/json" } });
+  const body = await r.json().catch(() => ({}));
+  if (r.status === 409) { await loadClient(); render(); throw new Error("订阅刚在后台更新过，已重新读取，请再操作一次"); }
+  if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+  if (body.rev !== undefined) client.profile.rev = body.rev;
+}
 async function changed(msg) {
   prof().pending = true;
   try { await saveProfile(); } catch (e) { toast("保存失败：" + e.message); return; }
@@ -1334,33 +1341,17 @@ const when = (iso) => {
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
 };
 
-function dispositionName(d) {
-  const m = d && (d.match(/filename\*=UTF-8''([^;]+)/i) || d.match(/filename="?([^";]+)"?/i));
-  try { return m ? decodeURIComponent(m[1]).replace(/\.(ya?ml|txt|json|conf)$/i, "").trim() : ""; } catch { return ""; }
-}
-
 /** 下载并解析一个订阅，写回 s；返回节点有没有变 */
 async function fetchSub(s) {
   const L = await lib();
-  const r = await helperApi("/fetch", { method: "POST", body: JSON.stringify({ url: s.url }) });
-  const parsed = L.parseSubscription(r.text);
-  if (!parsed.proxies.length) throw new Error(parsed.errors[0] || "订阅里没有节点");
-  const before = JSON.stringify(s.proxies || []);
-  Object.assign(s, { proxies: parsed.proxies, format: parsed.format, updated: new Date().toISOString(), error: null,
-    userinfo: L.parseUserinfo(r.userinfo), skipped: parsed.proxies.filter((p) => !L.convert(p)).length });
-  if (!s.name) s.name = dispositionName(r.disposition) || hostOf(s.url);
-  return before !== JSON.stringify(s.proxies);
+  return L.updateSubscription(s, await helperApi("/fetch", { method: "POST", body: JSON.stringify({ url: s.url }) }));
 }
 
 /** 按面板里的设置生成配置，交给本地助手安装 */
 async function applyClient() {
   const L = await lib();
-  const p = prof(), d = client.defaults;
-  const pick = (o, ks) => Object.fromEntries(ks.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
-  const settings = { ...pick(d, ["listen", "main_port"]), ...p.settings, ...pick(d, FORCED) };
-  const { config, panel, warnings } = L.build(settings, L.collectProxies(p), d.platform);
-  const base = settings.rule_set_base || L.DEFAULTS.rule_set_base;
-  const rule_sets = Object.fromEntries(L.ruleSetRefs(d.platform, settings).map((r) => [L.rsTag(r), L.ruleSetUrl(base, r)]));
+  const p = prof();
+  const { config, panel, warnings, rule_sets } = L.generate(p, client.defaults);
   const r = await helperApi("/apply", { method: "POST", body: JSON.stringify({ config: JSON.stringify(config), panel: JSON.stringify(panel), rule_sets }) });
   p.pending = false;
   await saveProfile();
@@ -1618,7 +1609,18 @@ function renderSubs() {
       }
       if (n) await changed(`${n} 个订阅有变化`); else { await saveProfile().catch(() => { }); toast("都是最新的"); render(); }
     };
-    sec.querySelector(".sec-head").append(all);
+    // 自动更新由本地助手在后台做：节点有变化时标记待应用，下次打开 App 时自动应用
+    const auto = $(`<select aria-label="自动更新"><option value="0">自动更新：关闭</option><option value="6">每 6 小时</option>
+      <option value="12">每 12 小时</option><option value="24">每天</option></select>`);
+    auto.value = String(p.sub_update_hours ?? 12);
+    auto.onchange = async () => {
+      p.sub_update_hours = Number(auto.value);
+      try { await saveProfile(); toast("已保存"); } catch (e) { toast(e.message); }
+    };
+    const head = sec.querySelector(".sec-head");
+    const box = $(`<div class="row" style="gap:8px"></div>`);
+    box.append(auto, all);
+    head.append(box);
   } else sec.append($(`<p class="hint" style="margin:0">暂无订阅</p>`));
   for (const s of subs) {
     const ui = s.userinfo;
@@ -1702,11 +1704,12 @@ function renderSettings() {
     const adv = $(`<details class="card"><summary class="small">高级配置（JSON）</summary>
       <textarea class="mono" rows="16" style="width:100%;margin-top:12px" aria-label="全部设置（JSON）"></textarea><div class="row" style="margin-top:8px"><button class="btn primary">保存</button><span class="hint"></span></div></details>`);
     adv.querySelector("textarea").value = JSON.stringify(s, null, 2);
-    adv.querySelector("button").onclick = () => {
+    adv.querySelector("button").onclick = async () => {
+      const L = await lib();
       let v;
       try { v = JSON.parse(adv.querySelector("textarea").value); } catch (e) { adv.querySelector(".hint").textContent = "JSON 格式不对：" + e.message; return; }
       if (!v || typeof v !== "object" || Array.isArray(v)) { adv.querySelector(".hint").textContent = "要是一个 { … } 对象"; return; }
-      for (const k of FORCED) delete v[k];
+      for (const k of L.FORCED) delete v[k];
       prof().settings = v;
       changed("已保存");
     };

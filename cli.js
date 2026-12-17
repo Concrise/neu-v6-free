@@ -134,6 +134,8 @@ async function main() {
         const dest = path.join(dir, platform === "windows" ? "neu-v6-free.exe" : "neu-v6-free");
         fs.copyFileSync(bin, dest);
         fs.chmodSync(dest, 0o755);
+        // 助手静态链接的第三方 Go 模块（goja 等）的许可证
+        fs.copyFileSync(path.join(ROOT, "licenses/THIRD-PARTY-GO.txt"), path.join(dir, "THIRD-PARTY-NOTICES.txt"));
       }
       for (const f of ["helper.py", "install.sh", "uninstall.sh", "helper-service.sh", "install.ps1", "update.ps1", "uninstall.ps1", "helper.ps1"]) {
         fs.rmSync(path.join(dir, f), { force: true });  // 以前的版本生成的

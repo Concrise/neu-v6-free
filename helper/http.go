@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -335,8 +336,12 @@ func (h *Helper) client(w http.ResponseWriter, r *http.Request) {
 	case "PUT /profile":
 		var b []byte
 		if b, err = readBody(r, maxBody); err == nil {
-			if err = h.saveProfile(b); err == nil {
-				res = obj{"ok": true}
+			var rev int
+			if rev, err = h.saveProfile(b); err == nil {
+				res = obj{"ok": true, "rev": rev}
+			} else if errors.Is(err, errProfileConflict) {
+				h.reply(w, r, 409, obj{"error": err.Error()})
+				return
 			}
 		}
 	case "GET /update":
