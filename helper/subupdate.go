@@ -118,7 +118,7 @@ func (h *Helper) updateSubs(now time.Time) ([]string, error) {
 		Profile obj      `json:"profile"`
 		Names   []string `json:"names"`
 	}
-	if err := js.call(`const p = a[0], names = P.mergeFetched(p, a[1], new Date(a[2])); return { profile: p, names };`, &res, cur, results, now.UnixMilli()); err != nil {
+	if err := js.call(`const p = a[0]; P.migrate(p); const names = P.mergeFetched(p, a[1], new Date(a[2])); return { profile: p, names };`, &res, cur, results, now.UnixMilli()); err != nil {
 		return nil, err
 	}
 	if _, err := h.writeProfileLocked(res.Profile); err != nil {
@@ -127,7 +127,8 @@ func (h *Helper) updateSubs(now time.Time) ([]string, error) {
 	return res.Names, nil
 }
 
-// 按 profile.json 生成配置并安装（和面板点「应用」相同：检查、启动、连不上换回）。成功后清掉待应用
+// 按 profile.json 生成配置并安装（和面板点「应用」相同：检查、启动、连不上换回）。
+// 成功后清掉待应用、记下生成用的版本；导入时带来的分组选择（select_once）通过 Clash API 生效一次
 func (h *Helper) applyProfile() error {
 	p, err := h.readProfile()
 	if err != nil || p == nil {
@@ -142,7 +143,7 @@ func (h *Helper) applyProfile() error {
 		Panel    string `json:"panel"`
 		RuleSets obj    `json:"rule_sets"`
 	}
-	if err := js.call(`const g = P.generate(a[0], a[1]); return { config: JSON.stringify(g.config), panel: JSON.stringify(g.panel), rule_sets: g.rule_sets };`,
+	if err := js.call(`P.migrate(a[0]); const g = P.generate(a[0], a[1]); return { config: JSON.stringify(g.config), panel: JSON.stringify(g.panel), rule_sets: g.rule_sets };`,
 		&g, p, h.installDefaults()); err != nil {
 		return err
 	}
@@ -151,20 +152,41 @@ func (h *Helper) applyProfile() error {
 	}
 	h.profMu.Lock()
 	defer h.profMu.Unlock()
-	if cur, _ := h.readProfile(); cur != nil && getNum(cur, "rev") == getNum(p, "rev") { // 期间又改过就留着待应用
-		cur["pending"] = false
-		_, err = h.writeProfileLocked(cur)
+	cur, _ := h.readProfile()
+	if cur == nil || getNum(cur, "rev") != getNum(p, "rev") { // 期间又改过就留着待应用
+		return nil
 	}
+	cur["pending"] = false
+	cur["generated_with"] = h.currentVersion()
+	for group, node := range getObj(cur, "select_once") {
+		if name, ok := node.(string); ok {
+			if _, err := h.clash("PUT", "/proxies/"+esc(group), obj{"name": name}); err != nil {
+				logf("沿用分组选择「%s」失败：%v", group, err)
+			}
+		}
+	}
+	delete(cur, "select_once")
+	_, err = h.writeProfileLocked(cur)
 	return err
 }
 
-// 打开 App、内核起来后：有待应用的改动（后台更新的订阅、没点「应用」的修改）就应用。会话结束就不做了
+// 打开 App、内核起来后：有待应用的改动（后台更新的订阅、没点「应用」的修改），或者升级后生成器换了版本，
+// 就重新生成并应用（以前升级后要手动点「应用」）。会话结束就不做了
 func (h *Helper) applyPendingSoon(s *appSession) {
 	if !waitFor(s.ctx, 3*time.Second) {
 		return
 	}
 	p, err := h.readProfile()
-	if err != nil || p == nil || p["pending"] != true {
+	if err != nil || p == nil {
+		return
+	}
+	js, err := loadJS(h.panelLib())
+	if err != nil {
+		logf("应用待应用的设置失败：%v", err)
+		return
+	}
+	var need bool
+	if js.call(`return P.needsApply(a[0], a[1]);`, &need, p, h.currentVersion()) != nil || !need {
 		return
 	}
 	if err := h.applyProfile(); err != nil {

@@ -1315,6 +1315,8 @@ async function loadClient() {
   client = null;
   if (!helper.client) return;
   try { client = await helperApi("/profile"); } catch (e) { helper.error = e.message; }
+  // 旧格式的设置升级一次（后台更新要靠订阅 id 对回）
+  if (client?.profile) lib().then((L) => { if (L.migrate(client.profile, rid)) saveProfile().catch(() => { }); }).catch(() => { });
 }
 const prof = () => client?.profile;
 // 助手在后台更新订阅时也会改设置：带着读到的版本号保存，版本对不上（409）就重新读取，不覆盖后台的更新
@@ -1354,6 +1356,7 @@ async function applyClient() {
   const { config, panel, warnings, rule_sets } = L.generate(p, client.defaults);
   const r = await helperApi("/apply", { method: "POST", body: JSON.stringify({ config: JSON.stringify(config), panel: JSON.stringify(panel), rule_sets }) });
   p.pending = false;
+  p.generated_with = helper.version;  // 升级后版本不同，打开 App 时助手会自动重新生成
   await saveProfile();
   return { ...r, warnings };
 }
@@ -1437,11 +1440,24 @@ function scanClients() {
   });
 }
 
+// 导入后的设置里，当前使用的那个配置的分组选择 → 这里的 { 分组: 出口 }（已经设过的分组不动）
+function importSelections(p, plan) {
+  const cur = imp.sources.find((x) => x.current && Object.keys(x.selected || {}).length);
+  if (!cur || !neuLib) return {};
+  const it = plan.items.find((i) => i.key === cur.key && i.kind === "subscription");
+  try {
+    const { config } = neuLib.generate(p, client.defaults);
+    const m = neuImport.mapSelections(cur.selected, config, it ? `📦 ${it.as}` : null);
+    for (const k of Object.keys(p.settings?.group_defaults || {})) delete m[k];
+    return m;
+  } catch { return {}; }
+}
+
 async function importScan() {
   imp = { sources: [], skipped: {}, errors: [], busy: true };
   render();
   try {
-    const [L, raw] = await Promise.all([import("./lib/import.js"), scanClients()]);
+    const [L, raw] = await Promise.all([import("./lib/import.js"), scanClients(), lib()]);
     neuImport = L;
     if (raw.error) imp.errors.push(raw.error);
     for (const c of raw.clients || []) {
@@ -1512,12 +1528,25 @@ function importSection(box, p) {
     return `${c}：${Object.entries(n).map(([k, v]) => `${k} ${v}`).join("、")}`;
   });
   if (skipped.length) box.append($(`<div class="hint">不迁移：${esc(skipped.join("；"))}</div>`));
+  // 预览：按全部导入算一遍分组选择
+  const tmp = structuredClone(p), tplan = neuImport.planImport(tmp, imp.sources);
+  neuImport.applyImport(tmp, tplan, rid);
+  const preview = importSelections(tmp, tplan);
+  const keep = $(`<label class="choice small" style="display:${Object.keys(preview).length ? "flex" : "none"};gap:8px"><input type="checkbox" checked>
+    <span>沿用分组选择：${esc(Object.entries(preview).map(([g, n]) => `${dn(g)} → ${dn(n)}`).join("、"))}</span></label>`);
+  box.append(keep);
   const go = $(`<button class="btn primary">导入</button>`), cancel = $(`<button class="btn">取消</button>`);
   cancel.onclick = () => { imp = null; render(); };
   go.onclick = async () => {
     const keys = [...list.querySelectorAll("input:checked")].map((x) => x.value);
     if (!keys.length) return toast("未选择");
-    const r = neuImport.applyImport(p, neuImport.planImport(p, imp.sources, keys), rid);
+    const plan = neuImport.planImport(p, imp.sources, keys);
+    const r = neuImport.applyImport(p, plan, rid);
+    const sel = keep.querySelector("input").checked ? importSelections(p, plan) : {};
+    if (Object.keys(sel).length) {
+      p.settings = { ...p.settings, group_defaults: { ...sel, ...p.settings?.group_defaults } };
+      p.select_once = sel;  // 应用后通过 Clash API 生效一次（已有的选择记录会优先于默认值）
+    }
     imp = null;
     await changed(`已导入 ${r.subscriptions} 个订阅、${r.nodes} 个节点`);
   };
@@ -1582,11 +1611,13 @@ function renderSubs() {
         return;
       }
       if (!r.proxies.length) { hint.textContent = r.errors[0] || "没有认出节点"; hint.classList.add("err"); return; }
-      const names = new Set(p.nodes.map((x) => x.name));
-      const fresh = r.proxies.filter((x) => !names.has(x.name));
-      p.nodes.push(...fresh);
-      await changed(`添加了 ${fresh.length} 个节点`
-        + (r.errors.length ? `，${r.errors.length} 行没认出` : ""));
+      // 和导入同一套：同一节点（除名字外全同）不重复加，名字撞了改名，不支持的不加
+      const I = await import("./lib/import.js");
+      const plan = I.planImport(p, [{ key: "paste", client: "手动", name: "粘贴", url: null, proxies: r.proxies }]);
+      const it = plan.items[0];
+      I.applyImport(p, plan, rid);
+      await changed(`添加了 ${plan.nodes.length} 个节点`
+        + [it.dups && `，重复 ${it.dups}`, it.renamed && `，改名 ${it.renamed}`, it.unsupported && `，不支持 ${it.unsupported}`, r.errors.length && `，${r.errors.length} 行没认出`].filter(Boolean).join(""));
     };
     const r = $(`<div class="row"></div>`);
     r.append(b, hint);
@@ -1671,10 +1702,22 @@ function renderSubs() {
     for (const n of p.nodes) {
       const li = $(`<div class="li"><div class="main"><div class="t">${esc(n.name)}</div>
         <div class="d">${esc(n.type === "_singbox" ? n.outbound?.type : n.type)} · <span class="mono">${esc(n.server)}:${esc(n.port)}</span>${servers[n.server] ? " · 自有服务器节点" : ""}</div></div>
-        <button class="btn small ghost">删除</button></div>`);
+        <button class="btn small ren">改名</button><button class="btn small ghost del">删除</button></div>`);
+      li.querySelector(".ren").onclick = () => {
+        const name = prompt("节点名字", n.name)?.trim();
+        if (!name || name === n.name) return;
+        if (p.nodes.some((x) => x !== n && x.name === name)) return toast("已有同名节点");
+        const old = n.name;
+        n.name = name;
+        if (n.type === "_singbox" && n.outbound) n.outbound.tag = name;
+        // 分组默认出口里写的是名字，跟着改
+        const gd = p.settings.group_defaults || {};
+        for (const k of Object.keys(gd)) if (gd[k] === old) gd[k] = name;
+        changed();
+      };
       if (servers[n.server]) {
-        li.querySelector("button").replaceWith($('<a class="btn small" href="#/servers">管理服务器</a>'));
-      } else li.querySelector("button").onclick = () => { p.nodes = p.nodes.filter((x) => x !== n); changed(); };
+        li.querySelector(".del").replaceWith($('<a class="btn small" href="#/servers">管理服务器</a>'));
+      } else li.querySelector(".del").onclick = () => { p.nodes = p.nodes.filter((x) => x !== n); changed(); };
       own.querySelector(".list").append(li);
     }
     m.append(own);
@@ -1985,6 +2028,14 @@ async function start() {
   }
   await Promise.all([loadRules(), loadClient()]);
   if (!secret) return;  // 助手认为密钥不对，已回到登录
+  if (core && prof()?.select_once && !prof().pending) {
+    for (const [g, n] of Object.entries(prof().select_once)) {
+      try { await api("/proxies/" + encodeURIComponent(g), { method: "PUT", body: JSON.stringify({ name: n }) }); } catch { }
+    }
+    delete prof().select_once;
+    await saveProfile().catch(() => { });
+    await load().catch(() => { });
+  }
   document.getElementById("root").innerHTML = `<div class="app"><nav aria-label="主菜单"></nav><main><div class="wrap"></div></main></div>`;
   if (helper.client) {
     if (!helper.update?.latest && route().page !== "settings") helperApi("/update").then(syncRelease).catch(() => {});
