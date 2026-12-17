@@ -326,12 +326,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         let o = m.frameInfo.securityOrigin
         guard m.frameInfo.isMainFrame, o.protocol == "http", o.host == HELPER.host, o.port == HELPER.port ?? 0,
-            m.body as? String == "import:scan"
+            m.frameInfo.request.url?.path.hasPrefix("/ui") == true, m.body as? String == "import:scan"
         else { return }
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Importer.scan()
             guard let d = try? JSONSerialization.data(withJSONObject: result), let json = String(data: d, encoding: .utf8) else { return }
             DispatchQueue.main.async {
+                guard self.web?.url?.absoluteString.hasPrefix(PANEL.absoluteString) == true else { return }
                 self.web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('neu-import', { detail: \(json) }))")
             }
         }
@@ -458,13 +459,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
         conf.userContentController.addUserScript(
             WKUserScript(source: titleBarScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         conf.userContentController.add(self, name: "neu")
-        // 面板（助手 9091，旧地址 9090）各自从 localStorage 取密钥：每次都填文件里的，等于自动登录。
+        // 只给助手面板注入密钥，内核端口可能由其他程序占用。
         // 不能只在没存时填：重新安装后密钥换了，存着的旧密钥会让面板先要密钥
         if let s = sessionSecret ?? panelSecret(), let js = try? JSONSerialization.data(withJSONObject: [s]),
             let arr = String(data: js, encoding: .utf8)
         {
             let src = """
-                if (location.hostname === "127.0.0.1" && ["9090", "9091"].includes(location.port)) {
+                if (location.origin === "http://127.0.0.1:9091" && location.pathname.startsWith("/ui/")) {
                   try { localStorage.setItem("neu-secret", \(arr)[0]); } catch (e) {}
                 }
                 """
@@ -539,7 +540,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelega
     ) {
         if a.shouldPerformDownload { return decisionHandler(.download) }
         let url = a.request.url
-        let local = ["127.0.0.1", "localhost"].contains(url?.host ?? "")
+        let local = url?.absoluteString.hasPrefix(PANEL.absoluteString) == true
         if let url, !local, ["http", "https"].contains(url.scheme ?? "") {
             NSWorkspace.shared.open(url)
             return decisionHandler(.cancel)

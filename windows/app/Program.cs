@@ -708,7 +708,7 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
             {
                 if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var u)) return;
                 bool isWeb = u.Scheme == "http" || u.Scheme == "https";
-                if (isWeb && u.Host != "127.0.0.1" && u.Host != "localhost") { e.Cancel = true; Program.OpenExternal(e.Uri); }
+                if (isWeb && !e.Uri.StartsWith(Program.Panel, StringComparison.Ordinal)) { e.Cancel = true; Program.OpenExternal(e.Uri); }
             };
             // 面板打不开（助手正在重启）：先显示出错页，下一轮状态检查再换成该显示的页面
             core.NavigationCompleted += (s, e) =>
@@ -723,7 +723,7 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
             if (pending != null) ShowPage(pending);
         }
 
-        /// <summary>面板（助手 9091，旧地址 9090）各自从 localStorage 取密钥：每次建页面都填文件里的，等于自动登录。
+        /// <summary>只在助手面板自动登录，内核端口可能由其他程序占用。
         /// 不能只在窗口建好时读一次：刚装好、刚升级时助手还没允许这个用户读文件，重新安装、重新生成配置后密钥又会换，
         /// 那样面板会一直要密钥。所以每次状态检查都再读一遍，变了就换掉脚本、重新载入正显示的页面</summary>
         public async Task SyncSecret()
@@ -737,7 +737,7 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
             {
                 if (secretScript != null) core.RemoveScriptToExecuteOnDocumentCreated(secretScript);
                 secretScript = await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                    "if (location.hostname === '127.0.0.1' && ['9090', '9091'].includes(location.port)) {" +
+                    "if (window === window.top && location.href.startsWith('http://127.0.0.1:9091/ui/')) {" +
                     $" try {{ localStorage.setItem('neu-secret', {Json.Str(secret)}); }} catch (e) {{}} }}");
                 injected = secret;
                 if (Current == Page.Panel) core.Reload();
@@ -766,7 +766,7 @@ html.tb .app { min-height: calc(100vh - ${H}px) !important; }
             string json;
             try { json = await Task.Run(() => new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(Importer.Scan())); }
             catch (Exception ex) { json = new JavaScriptSerializer().Serialize(new Dictionary<string, object> { ["clients"] = new object[0], ["error"] = ex.Message }); }
-            try { await core.ExecuteScriptAsync($"window.dispatchEvent(new CustomEvent('neu-import', {{ detail: {json} }}))"); } catch { }
+            try { if (core.Source.StartsWith(Program.Panel, StringComparison.Ordinal)) await core.ExecuteScriptAsync($"window.dispatchEvent(new CustomEvent('neu-import', {{ detail: {json} }}))"); } catch { }
         }
 
         // 关窗口 = 藏到托盘（退出在托盘菜单里）

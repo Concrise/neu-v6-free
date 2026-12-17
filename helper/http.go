@@ -105,6 +105,10 @@ func readObj(r *http.Request, limit int64) (obj, error) {
 
 // 出错时：说给用户听的错误回 400，其他回 500
 func (h *Helper) fail(w http.ResponseWriter, r *http.Request, err error, prefix string) {
+	if errors.Is(err, errProfileConflict) {
+		h.reply(w, r, 409, obj{"error": err.Error()})
+		return
+	}
 	if isUserError(err) {
 		h.reply(w, r, 400, obj{"error": err.Error()})
 	} else {
@@ -147,7 +151,7 @@ func (h *Helper) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		uv := h.updateView()
 		h.reply(w, r, 200, obj{"ok": true, "rules": len(c.Targets) > 0, "traffic": true, "apply": true, "client": true, "panel": true,
-			"desktop": h.desktop, "waiting_for_app": h.waitingForApp(), "singbox": running, "tun": running && tunUp(c.TunName),
+			"profile_rev": h.profileRev.Load(), "desktop": h.desktop, "waiting_for_app": h.waitingForApp(), "singbox": running, "tun": running && tunUp(c.TunName),
 			"safe_mode": safe, "conflict": conflict, "env": env, "server_fallback": fb, "clash_api": c.API, "main_port": mainPort(c.Raw),
 			"server_checked": h.serverChecked.Load(), "version": h.currentVersion(), "helper": version,
 			"update": obj{"latest": uv["latest"], "available": uv["available"]}})

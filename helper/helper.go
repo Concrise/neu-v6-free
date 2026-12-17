@@ -18,14 +18,15 @@ type Helper struct {
 	port int
 	cur  atomic.Pointer[Conf] // 正在用的配置；/apply 装了新配置后换掉
 
-	desktop  bool
-	app      atomic.Pointer[appSession]
-	conflict atomic.Pointer[Conflict] // 端口或 TUN 冲突，内核等用户处理；只在内存里，见 conflict.go
-	ctl      sync.Mutex               // 改动 sing-box 状态的操作（更新配置、暂停、重新启用、看护、自动更新）一次只做一件
-	rulesMu  sync.Mutex
-	profMu   sync.Mutex // profile.json 的读改写（面板保存、订阅后台更新）
-	sb       *SingBox
-	traffic  *Traffic
+	desktop    bool
+	app        atomic.Pointer[appSession]
+	conflict   atomic.Pointer[Conflict] // 端口或 TUN 冲突，内核等用户处理；只在内存里，见 conflict.go
+	ctl        sync.Mutex               // 改动 sing-box 状态的操作（更新配置、暂停、重新启用、看护、自动更新）一次只做一件
+	rulesMu    sync.Mutex
+	profileRev atomic.Int64
+	profMu     sync.Mutex // profile.json 的读改写（面板保存、订阅后台更新）
+	sb         *SingBox
+	traffic    *Traffic
 
 	// 看护（只在持有 ctl 时读写）
 	restarts     []time.Time

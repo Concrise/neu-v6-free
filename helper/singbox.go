@@ -159,6 +159,7 @@ func (h *Helper) safeMode() *SafeMode {
 }
 
 func (h *Helper) enterSafeMode(reason string) {
+	h.conflict.Store(nil)
 	h.sb.stop()
 	restoreWeakHost(h.p)
 	_ = writeAtomic(h.p.SafeFile(), marshal(SafeMode{Since: stamp(), Reason: reason}), 0o644)
@@ -236,6 +237,9 @@ func (h *Helper) resume() (obj, error) {
 	if h.waitingForApp() {
 		return nil, bad("请先打开桌面 App")
 	}
+	if h.sb.running() && !h.idle() {
+		return obj{"ok": true}, nil
+	}
 	if err := h.leaveSafeMode(); err != nil {
 		h.enterSafeMode("sing-box 启动失败：" + err.Error())
 		return nil, bad("sing-box 启动失败：%v", err)
@@ -250,6 +254,9 @@ func (h *Helper) resume() (obj, error) {
 	if st == "broken" {
 		h.enterSafeMode("重新启用后经 sing-box 仍然上不了网")
 		return nil, bad("重新启用后经 sing-box 仍然上不了网，已再次暂停。看 sing-box.log；离开校园网时先在面板里选「不用服务器」")
+	}
+	if s := h.app.Load(); s != nil {
+		go h.applyPendingSoon(s)
 	}
 	logf("已重新启用")
 	if st == "ok" {
@@ -290,7 +297,7 @@ func (h *Helper) supervise() {
 }
 
 func (h *Helper) superviseTick() {
-	if h.idle() || h.safeMode() != nil {
+	if h.idle() {
 		if platformName == "windows" && time.Since(h.lastWatch) > time.Minute {
 			restoreWeakHost(h.p)
 			h.lastWatch = time.Now()
@@ -313,6 +320,13 @@ func (h *Helper) superviseTick() {
 			h.restarts = append(keep, now)
 			if len(h.restarts) >= 5 {
 				h.enterSafeMode("sing-box 3 分钟内退出了 5 次（看 sing-box.log 和 sing-box.prev.log）")
+				return
+			}
+		}
+		if h.desktop {
+			if c := detectConflict(h.conf()); c != nil {
+				h.conflict.Store(c)
+				restoreWeakHost(h.p)
 				return
 			}
 		}

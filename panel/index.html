@@ -288,9 +288,11 @@ function toast(msg) {
   setTimeout(() => t.remove(), 2600);
 }
 
+const canUseCore = (h) => !!(h?.ok && h.singbox && !h.safe_mode && !h.conflict && !h.waiting_for_app);
 async function api(path, opt = {}) {
+  if (HB && !canUseCore(helper)) throw new Error("内核未运行");
   const r = await fetch(API + path, { ...opt, headers: { Authorization: "Bearer " + secret, "Content-Type": "application/json" } });
-  if (r.status === 401) { try { localStorage.removeItem("neu-secret"); } catch { } secret = ""; renderLogin("密钥不对，请重新输入"); throw new Error("401"); }
+  if (r.status === 401 && !HB) { try { localStorage.removeItem("neu-secret"); } catch { } secret = ""; renderLogin("密钥不对，请重新输入"); throw new Error("401"); }
   if (!r.ok) throw new Error(await r.text());
   return r.status === 204 ? null : r.json();
 }
@@ -301,6 +303,7 @@ async function helperApi(path, opt = {}) {
   // 内核停着时没有 Clash API 验证密钥，由助手来认
   if (r.status === 401 && HB && !core) { try { localStorage.removeItem("neu-secret"); } catch { } secret = ""; renderLogin("密钥不对，请重新输入"); throw new Error("401"); }
   const body = await r.json().catch(() => ({}));
+  if (r.status === 409) { await loadClient(); render(); throw new Error("设置已更新，请重新操作"); }
   if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
   return body;
 }
@@ -356,7 +359,7 @@ function coreState() {
 // 系统代理指向别的软件：流量不经本软件分流。指向自己的代理端口不算
 function proxyWarn() {
   const sp = helper.env?.system_proxy;
-  if (!sp || Number(sp.split(":").pop()) === helper.main_port) return "";
+  if (!sp || (/^(127\.0\.0\.1|localhost|\[::1\]):/i.test(sp) && Number(sp.split(":").pop()) === helper.main_port)) return "";
   return `系统代理：${sp}（其他软件）。流量不经本软件分流。`;
 }
 
@@ -364,14 +367,18 @@ const coreNote = () => $(`<div class="note warn">内核未运行。<a href="#/ho
 
 // 内核起停（打开 App、暂停、冲突解除）后整页重载，换成对应的界面
 async function watchState() {
-  if (document.hidden) return;
+  if (document.hidden || applying || saving) return;
   let h;
   try { h = await helperApi("/health"); } catch { return; }
-  const up = h.singbox && !h.safe_mode && !h.conflict && !h.waiting_for_app;
+  const up = canUseCore(h);
+  if (prof() && h.profile_rev > (prof().rev ?? 0) && !document.activeElement?.matches("input, textarea, select") && !imp && !saving && !applying) {
+    location.reload();
+    return;
+  }
   const same = up === core && JSON.stringify(h.conflict) === JSON.stringify(helper.conflict)
     && !!h.safe_mode === !!helper.safe_mode && !!h.waiting_for_app === !!helper.waiting_for_app;
   if (same) { if (JSON.stringify(h.env) !== JSON.stringify(helper.env)) { helper.env = h.env; if (route().page === "home") render(); } return; }
-  if (up && !core) { try { await load(); } catch { return; } }  // Clash API 起来要一两秒
+  if (up && !core) { helper = h; try { await load(); } catch { return; } }  // Clash API 起来要一两秒
   if (!HB && !up) { location.href = helperBase() + "/ui/"; return; }
   location.reload();
 }
@@ -1316,17 +1323,34 @@ async function loadClient() {
   if (!helper.client) return;
   try { client = await helperApi("/profile"); } catch (e) { helper.error = e.message; }
   // 旧格式的设置升级一次（后台更新要靠订阅 id 对回）
-  if (client?.profile) lib().then((L) => { if (L.migrate(client.profile, rid)) saveProfile().catch(() => { }); }).catch(() => { });
+  if (client?.profile) { const L = await lib(); L.migrate(client.profile, rid); }
 }
 const prof = () => client?.profile;
 // 助手在后台更新订阅时也会改设置：带着读到的版本号保存，版本对不上（409）就重新读取，不覆盖后台的更新
-async function saveProfile() {
-  const r = await fetch(helperBase() + "/profile", { method: "PUT", cache: "no-store", body: JSON.stringify(client.profile),
+let applying = false, saving = 0, saveQueue = Promise.resolve();
+function saveProfile() {
+  const p = prof();
+  const snapshot = structuredClone(p);
+  saving++;
+  const save = saveQueue.then(async () => {
+    if (prof() !== p) throw new Error("设置已重新读取");
+    snapshot.rev = p.rev ?? 0;
+    try { await writeProfile(p, snapshot); }
+    catch (e) {
+      if (prof() === p) { await loadClient(); render(); }
+      throw e;
+    }
+  }).finally(() => { saving--; });
+  saveQueue = save.catch(() => {});
+  return save;
+}
+async function writeProfile(p, snapshot) {
+  const r = await fetch(helperBase() + "/profile", { method: "PUT", cache: "no-store", body: JSON.stringify(snapshot),
     headers: { Authorization: "Bearer " + secret, "Content-Type": "application/json" } });
   const body = await r.json().catch(() => ({}));
-  if (r.status === 409) { await loadClient(); render(); throw new Error("订阅刚在后台更新过，已重新读取，请再操作一次"); }
+  if (r.status === 409) throw new Error("订阅刚在后台更新过，已重新读取，请再操作一次");
   if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
-  if (body.rev !== undefined) client.profile.rev = body.rev;
+  if (body.rev !== undefined) p.rev = body.rev;
 }
 async function changed(msg) {
   prof().pending = true;
@@ -1346,19 +1370,33 @@ const when = (iso) => {
 /** 下载并解析一个订阅，写回 s；返回节点有没有变 */
 async function fetchSub(s) {
   const L = await lib();
-  return L.updateSubscription(s, await helperApi("/fetch", { method: "POST", body: JSON.stringify({ url: s.url }) }));
+  const p = prof(), url = s.url, old = s.proxies;
+  const existing = p.subscriptions.includes(s);
+  const result = await helperApi("/fetch", { method: "POST", body: JSON.stringify({ url }) });
+  if (prof() !== p || url !== s.url || s.proxies !== old || (existing && !p.subscriptions.includes(s)))
+    throw new Error("订阅已变更，请重新更新");
+  if (!existing && p.subscriptions.some((x) => x.url === url)) throw new Error("订阅已存在");
+  return L.updateSubscription(s, result, new Date(), p);
 }
 
 /** 按面板里的设置生成配置，交给本地助手安装 */
 async function applyClient() {
   const L = await lib();
   const p = prof();
-  const { config, panel, warnings, rule_sets } = L.generate(p, client.defaults);
-  const r = await helperApi("/apply", { method: "POST", body: JSON.stringify({ config: JSON.stringify(config), panel: JSON.stringify(panel), rule_sets }) });
-  p.pending = false;
-  p.generated_with = helper.version;  // 升级后版本不同，打开 App 时助手会自动重新生成
-  await saveProfile();
-  return { ...r, warnings };
+  if (applying || saving) throw new Error("请等待保存完成");
+  applying = true;
+  try {
+    const { config, panel, warnings, rule_sets, selections } = L.generate(p, client.defaults);
+    const rev = p.rev ?? 0;
+    const r = await helperApi("/apply", { method: "POST", body: JSON.stringify({ rev, selections, config: JSON.stringify(config), panel: JSON.stringify(panel), rule_sets }) });
+    if (r.rev !== undefined && prof() === p && !saving && (p.rev ?? 0) === rev) {
+      p.rev = r.rev;
+      p.pending = false;
+      p.generated_with = helper.version;
+      p.select_once = selections;
+    }
+    return { ...r, warnings };
+  } finally { applying = false; }
 }
 
 function pendingBar() {
@@ -1370,13 +1408,13 @@ function pendingBar() {
     btn.textContent = "正在生成并安装……";
     try {
       const r = await applyClient();
-      toast((r.restarted === false && !core ? "已保存，启动后生效" : "已应用") + (r.warnings.length ? `（${r.warnings.length} 条提示）` : ""));
+      toast((r.pending ? "已应用，另有修改待应用" : r.restarted === false && !core ? "已保存，启动后生效" : "已应用") + (r.warnings.length ? `（${r.warnings.length} 条提示）` : ""));
       if (r.warnings.length) alert("生成时的提示：\n" + r.warnings.join("\n"));
       setTimeout(() => location.reload(), 1200);
     } catch (e) {
       btn.disabled = false;
       btn.textContent = "应用";
-      bar.after($(`<div class="note err">应用失败：${esc(e.message)}（原来的配置没动）</div>`));
+      bar.after($(`<div class="note err">应用失败：${esc(e.message)}</div>`));
     }
   };
   return bar;
@@ -1394,7 +1432,7 @@ function needClient(m) {
     <p class="hint" style="margin:0">现在的配置是用命令行生成的，或者刚装好。开始以后，订阅、节点和设置都在这里管，点「应用」时按这里的内容重新生成配置。
     以后如果再运行命令行的更新脚本，会用文件里的设置覆盖这里的。</p><div><button class="btn primary">开始</button></div></div>`);
   c.querySelector("button").onclick = async () => {
-    client.profile = { version: 1, settings: {}, subscriptions: [], nodes: [] };
+    client.profile = { version: 2, rev: 0, settings: {}, subscriptions: [], nodes: [] };
     try { await saveProfile(); render(); } catch (e) { toast("保存失败：" + e.message); }
   };
   m.append(c);
@@ -1416,7 +1454,11 @@ function subModal(s, onSave) {
   bg.querySelector(".ok").onclick = async () => {
     const x = bg.querySelector(".x").value.trim();
     try { if (x) new RegExp(x); } catch { return alert("排除节点的正则写得不对"); }
-    Object.assign(s, { name: bg.querySelector(".n").value.trim() || s.name, url: bg.querySelector(".u").value.trim(), exclude: x,
+    const name = bg.querySelector(".n").value.trim() || s.name, url = bg.querySelector(".u").value.trim();
+    if (url && !/^https?:\/\//i.test(url)) return alert("订阅地址格式不正确");
+    if (prof().subscriptions.some((other) => other !== s && (other.name === name || (url && other.url === url)))) return alert("订阅名或地址重复");
+    if (url !== s.url) { delete s.updated; delete s.tried; delete s.error; delete s.userinfo; }
+    Object.assign(s, { name, url, exclude: x,
       group: bg.querySelector(".g").checked });
     bg.remove();
     onSave();
@@ -1442,15 +1484,26 @@ function scanClients() {
 
 // 导入后的设置里，当前使用的那个配置的分组选择 → 这里的 { 分组: 出口 }（已经设过的分组不动）
 function importSelections(p, plan) {
-  const cur = imp.sources.find((x) => x.current && Object.keys(x.selected || {}).length);
-  if (!cur || !neuLib) return {};
-  const it = plan.items.find((i) => i.key === cur.key && i.kind === "subscription");
+  const cur = imp.sources.find((x) => x.current && Object.keys(x.selected || {}).length
+    && plan.items.some((i) => i.key === x.key && i.status === "new"));
+  if (!cur || !neuLib) return { choices: {}, refs: {} };
+  const item = plan.items.find((i) => i.key === cur.key);
+  const sub = item.kind === "subscription" ? p.subscriptions.find((s) => s.url === cur.url) : null;
   try {
-    const { config } = neuLib.generate(p, client.defaults);
-    const m = neuImport.mapSelections(cur.selected, config, it ? `📦 ${it.as}` : null);
-    for (const k of Object.keys(p.settings?.group_defaults || {})) delete m[k];
-    return m;
-  } catch { return {}; }
+    const { config, panel } = neuLib.generate(p, client.defaults);
+    const names = new Map();
+    const { entries } = neuLib.nodeCatalog(p);
+    const manual = new Map(entries.filter((e) => !e.sub).map((e) => [neuImport.fingerprint(e.node), e.label]));
+    if (sub) {
+      for (const e of entries) if (e.sub === sub) names.set(e.node.name, e.label);
+    } else {
+      for (const node of cur.proxies) names.set(node.name, manual.get(neuImport.fingerprint(node)));
+    }
+    const group = sub && panel.subscriptions.find((s) => s.name === sub.name)?.group;
+    const choices = neuImport.mapSelections(cur.selected, config, group, names);
+    for (const k of Object.keys(p.settings?.group_defaults || {})) delete choices[k];
+    return { choices, refs: neuLib.selectionRefs(p, choices, sub?.id) };
+  } catch { return { choices: {}, refs: {} }; }
 }
 
 async function importScan() {
@@ -1528,24 +1581,30 @@ function importSection(box, p) {
     return `${c}：${Object.entries(n).map(([k, v]) => `${k} ${v}`).join("、")}`;
   });
   if (skipped.length) box.append($(`<div class="hint">不迁移：${esc(skipped.join("；"))}</div>`));
-  // 预览：按全部导入算一遍分组选择
-  const tmp = structuredClone(p), tplan = neuImport.planImport(tmp, imp.sources);
-  neuImport.applyImport(tmp, tplan, rid);
-  const preview = importSelections(tmp, tplan);
-  const keep = $(`<label class="choice small" style="display:${Object.keys(preview).length ? "flex" : "none"};gap:8px"><input type="checkbox" checked>
-    <span>沿用分组选择：${esc(Object.entries(preview).map(([g, n]) => `${dn(g)} → ${dn(n)}`).join("、"))}</span></label>`);
+  const keep = $('<label class="choice small" style="gap:8px"><input type="checkbox" checked><span></span></label>');
+  const selectedKeys = () => [...list.querySelectorAll("input:checked")].map((x) => x.value);
+  const updatePreview = () => {
+    const tmp = structuredClone(p), tplan = neuImport.planImport(tmp, imp.sources, selectedKeys());
+    neuImport.applyImport(tmp, tplan, rid);
+    const { choices } = importSelections(tmp, tplan);
+    keep.style.display = Object.keys(choices).length ? "flex" : "none";
+    keep.querySelector("span").textContent = "沿用分组选择：" + Object.entries(choices).map(([g, n]) => dn(g) + " → " + dn(n)).join("、");
+  };
+  list.onchange = updatePreview;
+  updatePreview();
   box.append(keep);
   const go = $(`<button class="btn primary">导入</button>`), cancel = $(`<button class="btn">取消</button>`);
   cancel.onclick = () => { imp = null; render(); };
   go.onclick = async () => {
-    const keys = [...list.querySelectorAll("input:checked")].map((x) => x.value);
+    const keys = selectedKeys();
     if (!keys.length) return toast("未选择");
     const plan = neuImport.planImport(p, imp.sources, keys);
     const r = neuImport.applyImport(p, plan, rid);
-    const sel = keep.querySelector("input").checked ? importSelections(p, plan) : {};
+    const { choices: sel, refs } = keep.querySelector("input").checked ? importSelections(p, plan) : { choices: {}, refs: {} };
     if (Object.keys(sel).length) {
       p.settings = { ...p.settings, group_defaults: { ...sel, ...p.settings?.group_defaults } };
-      p.select_once = sel;  // 应用后通过 Clash API 生效一次（已有的选择记录会优先于默认值）
+      p.selection_refs = { ...p.selection_refs, ...refs };
+      p.select_once = { ...p.select_once, ...sel };  // 应用后通过 Clash API 生效一次（已有的选择记录会优先于默认值）
     }
     imp = null;
     await changed(`已导入 ${r.subscriptions} 个订阅、${r.nodes} 个节点`);
@@ -1582,12 +1641,15 @@ function renderSubs() {
     r.querySelector("button").onclick = async (e) => {
       const url = r.querySelector(".u").value.trim();
       if (!/^https?:\/\//i.test(url)) { hint.textContent = "请填 http:// 或 https:// 开头的订阅链接"; hint.classList.add("err"); return; }
+      if (p.subscriptions.some((s) => s.url === url)) return toast("订阅已存在");
       const s = { id: rid(), name: r.querySelector(".n").value.trim(), url, enabled: true };
       e.target.disabled = true;
       hint.classList.remove("err");
       hint.textContent = "下载中……";
       try {
         await fetchSub(s);
+        const base = s.name;
+        for (let i = 2; p.subscriptions.some((x) => x.name === s.name); i++) s.name = `${base} ${i}`;
         p.subscriptions.push(s);
         await changed(`已添加「${s.name}」：${s.proxies.length} 个节点`);
       } catch (err) {
@@ -1634,11 +1696,13 @@ function renderSubs() {
     all.onclick = async () => {
       all.disabled = true;
       all.textContent = "更新中……";
-      let n = 0;
+      let n = 0, failed = 0;
       for (const s of subs.filter((x) => x.enabled !== false)) {
-        try { if (await fetchSub(s)) n++; } catch (err) { s.error = err.message; }
+        try { if (await fetchSub(s)) n++; } catch (err) { s.error = err.message; failed++; }
       }
-      if (n) await changed(`${n} 个订阅有变化`); else { await saveProfile().catch(() => { }); toast("都是最新的"); render(); }
+      const message = failed ? `${n} 个有变化，${failed} 个失败` : n ? `${n} 个订阅有变化` : "都是最新的";
+      if (n) await changed(message);
+      else { try { await saveProfile(); toast(message); } catch (e) { toast(e.message); } render(); }
     };
     // 自动更新由本地助手在后台做：节点有变化时标记待应用，下次打开 App 时自动应用
     const auto = $(`<select aria-label="自动更新"><option value="0">自动更新：关闭</option><option value="6">每 6 小时</option>
@@ -1711,8 +1775,17 @@ function renderSubs() {
         n.name = name;
         if (n.type === "_singbox" && n.outbound) n.outbound.tag = name;
         // 分组默认出口里写的是名字，跟着改
-        const gd = p.settings.group_defaults || {};
-        for (const k of Object.keys(gd)) if (gd[k] === old) gd[k] = name;
+        for (const gd of [p.settings.group_defaults || {}, p.select_once || {}]) {
+          for (const k of Object.keys(gd)) {
+            if (p.selection_refs?.[k]?.source) continue;
+            for (const suffix of ["", meta.via_suffix, meta.v4_suffix]) {
+              if (gd[k] === old + suffix) gd[k] = name + suffix;
+            }
+          }
+        }
+        for (const [k, ref] of Object.entries(p.selection_refs || {})) {
+          if (!ref.source && ref.name === old) { ref.name = name; ref.value = p.settings.group_defaults?.[k]; }
+        }
         changed();
       };
       if (servers[n.server]) {
@@ -1909,7 +1982,7 @@ function renderUpdate(m) {
     // 更新说明不在这里显示（Markdown 显示不好）：给个链接去 GitHub 看
     const box = $(`<div class="upd row" style="border-top:1px solid var(--line);padding-top:14px"><div class="grow" style="min-width:240px">
       <b>有新版本 ${esc(v.latest)}</b> · <a href="${esc(v.url)}" target="_blank" rel="noopener">更新日志</a>
-      <div class="hint">不需要管理员密码；配置、订阅、设置和我的规则都保留，装完点一次页面上方的「应用」。</div></div>
+      <div class="hint">不需要管理员密码；保留订阅、设置和规则。重新打开 App 后自动应用。</div></div>
       <button class="btn primary big">更新到 ${esc(v.latest)}</button></div>`);
     const b = box.querySelector("button");
     b.onclick = async () => {
@@ -1922,7 +1995,6 @@ function renderUpdate(m) {
           await new Promise((ok) => setTimeout(ok, 1000));
           try { if ((await helperApi("/health")).version === r.to) break; } catch { /* 正在重启 */ }
         }
-        if (prof()) { prof().pending = true; await saveProfile().catch(() => { }); }
         location.reload();
       } catch (e) {
         b.disabled = false;
@@ -2016,6 +2088,7 @@ async function start() {
   } catch { }
   await checkHelper();
   try {
+    if (HB && !canUseCore(helper)) throw new Error("内核未运行");
     await load();
     core = true;
     version = (await api("/version").catch(() => ({}))).version || "";
@@ -2029,11 +2102,16 @@ async function start() {
   await Promise.all([loadRules(), loadClient()]);
   if (!secret) return;  // 助手认为密钥不对，已回到登录
   if (core && prof()?.select_once && !prof().pending) {
+    let changed = false;
     for (const [g, n] of Object.entries(prof().select_once)) {
-      try { await api("/proxies/" + encodeURIComponent(g), { method: "PUT", body: JSON.stringify({ name: n }) }); } catch { }
+      if (!proxies[g]?.all?.includes(n)) continue;
+      try {
+        await api("/proxies/" + encodeURIComponent(g), { method: "PUT", body: JSON.stringify({ name: n }) });
+        delete prof().select_once[g];
+        changed = true;
+      } catch { }
     }
-    delete prof().select_once;
-    await saveProfile().catch(() => { });
+    if (changed) await saveProfile().catch(() => { });
     await load().catch(() => { });
   }
   document.getElementById("root").innerHTML = `<div class="app"><nav aria-label="主菜单"></nav><main><div class="wrap"></div></main></div>`;

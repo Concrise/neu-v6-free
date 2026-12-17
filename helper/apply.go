@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -93,11 +92,7 @@ func fetchURL(u string, limit int64, ua string) (*download, error) {
 	req.Header.Set("User-Agent", ua)
 	resp, err := downloadClient.Do(req)
 	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) { // 报错里不带链接：订阅地址含 token，会显示在面板上
-			err = ue.Err
-		}
-		return nil, bad("下载失败：%v", err)
+		return nil, bad("下载失败，请检查网络和订阅地址")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -105,7 +100,7 @@ func fetchURL(u string, limit int64, ua string) (*download, error) {
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, bad("下载失败：%v", err)
+		return nil, bad("订阅内容读取失败")
 	}
 	if int64(len(b)) > limit {
 		return nil, bad("内容太大（超过 %dMB）", limit>>20)
@@ -131,7 +126,21 @@ func fetchSubscription(u string) (obj, error) {
 }
 
 // 面板生成的配置：放进临时生成目录（和 cli.js 的输出一样的结构），缺的规则集按面板给的地址下载，再走 applyDir
+type applyRequest struct {
+	session    *appSession // 仅自动应用绑定发起时的会话
+	rev        *float64
+	selections obj
+}
+
 func (h *Helper) applyInline(body obj) (obj, error) {
+	req := applyRequest{selections: getObj(body, "selections")}
+	if v, ok := body["rev"].(float64); ok {
+		req.rev = &v
+	}
+	return h.applyInlineChecked(body, req)
+}
+
+func (h *Helper) applyInlineChecked(body obj, req applyRequest) (obj, error) {
 	text := func(k string) ([]byte, error) {
 		switch v := body[k].(type) {
 		case string: // 面板发来的是 JSON 文本
@@ -201,11 +210,15 @@ func (h *Helper) applyInline(body obj) (obj, error) {
 			return nil, err
 		}
 	}
-	return h.applyDir(stage)
+	return h.applyDirChecked(stage, req)
 }
 
 // 把生成目录（cli.js 的 out/<平台>，或 applyInline 的临时目录）里的新配置装好并重启 sing-box
-func (h *Helper) applyDir(src string) (result obj, applyErr error) {
+func (h *Helper) applyDir(src string) (obj, error) {
+	return h.applyDirChecked(src, applyRequest{})
+}
+
+func (h *Helper) applyDirChecked(src string, req applyRequest) (result obj, applyErr error) {
 	src, _ = filepath.Abs(src)
 	cfgFile := filepath.Join(src, "config.json")
 	b, err := os.ReadFile(cfgFile)
@@ -223,6 +236,24 @@ func (h *Helper) applyDir(src string) (result obj, applyErr error) {
 	defer h.ctl.Unlock()
 	// 开始时内核就不该运行（没打开 App、有冲突）：只换文件。应用到一半 App 退出则照旧撤回
 	wasIdle := h.idle()
+	// 下载期间用户可能暂停、退出、重新打开或修改设置。在持有 ctl 时再次判定。
+	if req.session != nil && (wasIdle || h.app.Load() != req.session || req.session.ctx.Err() != nil || !h.sb.running()) {
+		return nil, bad("会话已结束或内核已停止，保留待应用设置")
+	}
+	if req.rev != nil {
+		p, e := h.readProfile()
+		if e != nil {
+			return nil, e
+		}
+		if p == nil || getNum(p, "rev") != *req.rev {
+			return nil, errProfileConflict
+		}
+		defer func() {
+			if applyErr == nil && result != nil {
+				h.finishApply(req, result)
+			}
+		}()
+	}
 	// groups.json 决定面板显示的模式和分组。和内核配置一起提交，检查失败时保持一致。
 	if err := installPanelAndRules(src, h.p, false); err != nil {
 		return nil, err
@@ -300,10 +331,16 @@ func (h *Helper) applyDir(src string) (result obj, applyErr error) {
 			}
 		}
 		if pf := filepath.Join(src, "profile.json"); exists(pf) {
-			if e := copyFile(pf, h.p.Profile(), 0o600); e != nil {
+			h.profMu.Lock()
+			var profile obj
+			e := readJSON(pf, &profile)
+			if e == nil && profile != nil {
+				_, e = h.writeProfileLocked(profile)
+			}
+			h.profMu.Unlock()
+			if e != nil {
 				logf("保存面板设置失败：%v", e)
 			}
-			protect(h.p.Profile())
 		}
 	}()
 
@@ -325,14 +362,9 @@ func (h *Helper) applyDir(src string) (result obj, applyErr error) {
 	if h.noSB || wasIdle {
 		return notStarted()
 	}
-	// 更新配置 = 重新启用
+	// 只有启动时就在运行的会话才能重启内核。
 	if h.waitingForApp() {
 		err = bad("App 已退出")
-	} else if h.safeMode() != nil {
-		err = h.leaveSafeMode()
-		if err == nil && h.conflict.Load() != nil {
-			return notStarted()
-		}
 	} else {
 		err = h.sb.start()
 		h.firstCheck = true

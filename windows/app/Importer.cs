@@ -48,7 +48,7 @@ namespace NeuV6Free
         static Dictionary<string, object> ProfileFiles(string dir, ref long budget)
         {
             var o = new Dictionary<string, object>();
-            if (!Directory.Exists(dir)) return o;
+            if (!Directory.Exists(dir) || (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return o;
             foreach (var f in Directory.GetFiles(dir).Select(Path.GetFileName).Where(n => SafeName.IsMatch(n)).OrderBy(n => n, StringComparer.Ordinal))
             {
                 var t = Read(Path.Combine(dir, f), ref budget);
@@ -131,7 +131,7 @@ namespace NeuV6Free
                     var copy = Path.Combine(tmp, "db.sqlite");
                     // 对方正在运行时文件可能被占用写入：共享读写方式复制
                     CopyShared(db, copy);
-                    if (File.Exists(db + "-wal") && new FileInfo(db + "-wal").Length <= MaxDB) CopyShared(db + "-wal", copy + "-wal");
+                    if (File.Exists(db + "-wal") && (File.GetAttributes(db + "-wal") & FileAttributes.ReparsePoint) == 0 && new FileInfo(db + "-wal").Length <= MaxDB) CopyShared(db + "-wal", copy + "-wal");
                     if (sqlite3_open_v2(Z(copy), out var h, OPEN_READWRITE, IntPtr.Zero) != OK) { sqlite3_close(h); return null; }
                     try
                     {

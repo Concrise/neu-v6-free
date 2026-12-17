@@ -35,6 +35,7 @@ enum Importer {
     /// profiles 目录里的配置文件：只认简单文件名，不跟随子目录
     static func profileFiles(_ dir: URL, _ b: Budget) -> [String: String] {
         var out: [String: String] = [:]
+        guard (try? FileManager.default.attributesOfItem(atPath: dir.path)[.type] as? FileAttributeType) == .typeDirectory else { return out }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         for n in names.sorted() where n.range(of: #"^[A-Za-z0-9_.-]+\.ya?ml$"#, options: .regularExpression) != nil {
             if let t = read(dir.appendingPathComponent(n), b) { out[n] = t }

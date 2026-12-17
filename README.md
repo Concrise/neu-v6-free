@@ -69,7 +69,7 @@
 
 ### 1. 下载安装
 
-到 [Releases](https://github.com/Concrise/neu-v6-free/releases) 下载安装程序。安装前先退出其他代理软件（Clash、v2rayN、FlClash 等，托盘右键退出）。
+到 [Releases](https://github.com/Concrise/neu-v6-free/releases) 下载安装程序。本地助手需要端口 9091。若其他代理占用 9090、10808 或已开启 TUN，可以先在面板导入订阅，再退出原客户端，回到「概览」点「重新检测」。
 
 - **macOS**：`neu-v6-free-<版本>-macos.pkg`，双击安装，输入电脑密码。安装程序没有经过苹果公证，被拦下时到
   「系统设置 → 隐私与安全性」底部点「仍要打开」。装好后会打开「校园网 v6 免流」App：窗口里是面板，菜单栏有 v6 图标（看状态、暂停 / 重新启用、今天的流量）；退出 App 恢复普通网络。详见 [docs/macos.md](docs/macos.md)。
@@ -119,10 +119,12 @@ sudo mac/install.sh                  # Windows：双击 out\windows\install.bat
 以后改了 `config.yaml`：重新生成，macOS 运行 `mac/update.sh`、Windows 双击新生成目录里的 `update.bat`（都不用管理员）。
 命令行生成的设置会同步到面板里；之后再用命令行更新，会用文件里的设置覆盖面板里改的。
 发布新版本：改 `package.json` 的版本号，提交并推送，等 GitHub Actions 的「Windows App」编译完（Windows 的 App 在那里编译），
-再运行 `node cli.js --package -o dist`（需要 `brew install makensis go` 编译 Windows 安装程序和本地助手、`gh` 下载编好的 Windows App，
+用空目录运行 `node cli.js --package -o dist/<版本>`（需要 `brew install makensis go` 编译 Windows 安装程序和本地助手、`gh` 下载编好的 Windows App，
 macOS 的 App 用本机的 swiftc 编译），
 得到 macOS 的 `.pkg`、Windows 的 `-setup.exe`（都自带 sing-box）、两个 `.zip`（自动更新用）和 `SHA256SUMS`，
-再 `gh release create v<版本> dist/*.pkg dist/*.exe dist/*.zip dist/SHA256SUMS`。已经装好的客户端会在一天内发现并提示更新。
+进入 `dist/<版本>`，运行 `shasum -a 256 -c SHA256SUMS` 校验，再用 `gh release create v<版本> *.pkg *.exe *.zip *.srs SHA256SUMS` 发布。已经装好的客户端会在一天内发现并提示更新。
+
+如需复用已验证的规则快照，给打包命令加 `--rules-from <旧包目录>/neu-v6-free-mac/rules`。该目录需包含两平台用到的 SRS 和对应的 `china-max-no-ip-sources.zip`。本地编译的 Windows 客户端可用 `NEU_WINDOWS_APP` 指向发布目录。
 
 还有一个不用装任何东西的[网页生成器](web/)（本地打开要先在仓库目录运行 `python3 -m http.server 8765`，再访问 `http://127.0.0.1:8765/web/`），
 在浏览器里生成各平台的配置，不上传任何内容。
@@ -131,14 +133,14 @@ macOS 的 App 用本机的 swiftc 编译），
 
 这个工具会接管整台电脑的网络，所以它的第一原则是**绝不能让你断网**：
 
-- **装完自检**：安装后立刻测一次。经 sing-box 上不了网、绕过它却能上，就暂停 sing-box（安全模式），电脑回到普通网络，并说明原因；排除问题后在 App 或状态页点「重新启用」。
+- **装完自检**：安装后立刻测一次。经 sing-box 上不了网、绕过它却能上，就暂停 sing-box（安全模式），电脑回到普通网络，并说明原因；排除问题后在「概览」点「重新启用」。
 - **更新自检**：新配置装上后不通，自动换回旧配置。
 - **运行中看门狗**：本地助手每 30 秒检查一次，连续 3 次「经 sing-box 不通、绕过它能通」就暂停 sing-box（安全模式），电脑回到普通网络。离开校园网连不上服务器时也会这样。sing-box 反复崩溃也会停手。
 - **随时手动暂停**：面板「概览」里的「暂停」，暂停后在同一处「启用」。面板由本地助手提供，sing-box 停着时也能打开。
 - **与其他代理软件冲突**：端口被占用或其他软件的 TUN 正在工作时不启动内核，也不改变网络；退出或关闭它们后在「概览」点「重新检测」。
 - **代理冲突检测**：桌面客户端启动时检查常见代理客户端和系统代理设置。发现冲突时，可先关闭原客户端的 TUN 和系统代理，再从「订阅与节点」导入订阅链接或节点配置。原有系统代理设置由用户管理。
 
-暂停后的状态重启电脑也保持，直到你重新启用、更新配置或重新安装。
+暂停状态在重启和应用配置后保留。点「重新启用」或重新安装才会恢复运行。
 
 ## 第二部分：加上自己的服务器
 

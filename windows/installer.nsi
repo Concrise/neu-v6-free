@@ -24,7 +24,7 @@ BrandingText "neu-v6-free ${VERSION}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "安装 ${APPNAME} ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "让能走 IPv6 的流量都走 IPv6（校园网不计费），并带一个网页面板：管理订阅和节点、切换线路、按网站改规则。$\r$\n$\r$\n\
-安装前请先退出其他代理软件（Clash Verge、FlClash、v2rayN……，托盘图标右键退出），包括它们的 TUN 模式。$\r$\n$\r$\n\
+请留出本地助手端口 9091。遇到代理冲突时，可先导入订阅，再退出其他代理并点「重新检测」。$\r$\n$\r$\n\
 • 装到 C:\neu-v6-free，后台助手随系统启动，打开 App 后启用 sing-box。$\r$\n\
 • 首次启动会检查网络，不通就暂停，电脑回到普通网络。$\r$\n\
 • 装完自动打开「${APPNAME}」：窗口里是面板，右下角托盘有 v6 图标。$\r$\n\
@@ -69,9 +69,9 @@ Section "Install"
   SetOutPath "$TEMP"  ; 离开解压目录，安装程序退出时才能删掉它
   ; 1：没装上；2：装好了但自检没通过，sing-box 暂停着（照样登记卸载，App 里能看原因、重新启用）
   ${If} $0 == 2
-    MessageBox MB_ICONEXCLAMATION|MB_OK "装好了，但自检没通过：已暂停 sing-box，网络恢复原样。$\r$\n$\r$\n原因见安装窗口里的详细信息（常见：不在校园网、别的代理软件还开着 TUN）。处理后在 App 的状态页点「重新启用」，或者重新运行安装程序。"
+    MessageBox MB_ICONEXCLAMATION|MB_OK "装好了，但自检没通过：已暂停 sing-box，网络恢复原样。$\r$\n$\r$\n原因见安装窗口里的详细信息（常见：不在校园网、别的代理软件还开着 TUN）。处理后在 App 的「概览」点「重新启用」，或者重新运行安装程序。" /SD IDOK
   ${ElseIf} $0 != 0
-    MessageBox MB_ICONSTOP|MB_OK "安装没有完成，网络已经恢复原样。$\r$\n$\r$\n原因见安装窗口里的详细信息（常见：别的代理软件还开着、端口被占用）。处理后重新运行安装程序即可。"
+    MessageBox MB_ICONSTOP|MB_OK "安装没有完成，网络已经恢复原样。$\r$\n$\r$\n原因见安装窗口里的详细信息（常见：别的代理软件还开着、端口被占用）。处理后重新运行安装程序即可。" /SD IDOK
     Abort "安装没有完成"
   ${EndIf}
   ; 卸载信息：设置 → 应用、控制面板「程序和功能」里都能看到
@@ -89,13 +89,17 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  MessageBox MB_YESNO|MB_ICONQUESTION "同时删除订阅、设置、「我的规则」和流量统计吗？$\r$\n$\r$\n选「否」会保留它们，重新安装后接着用。" IDYES purge
+  MessageBox MB_YESNO|MB_ICONQUESTION "同时删除订阅、设置、「我的规则」和流量统计吗？$\r$\n$\r$\n选「否」会保留它们，重新安装后接着用。" /SD IDNO IDYES purge
   nsExec::ExecToLog '"${TARGET}\neu-v6-free.exe" uninstall --no-pause'
   Goto done
   purge:
   nsExec::ExecToLog '"${TARGET}\neu-v6-free.exe" uninstall --no-pause --purge'
   done:
   Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP|MB_OK "卸载失败，请重试。" /SD IDOK
+    Abort "卸载失败"
+  ${EndIf}
   DeleteRegKey HKLM "${REGKEY}"
   SetShellVarContext all
   Delete "$SMPROGRAMS\${APPNAME}.url"  ; 1.1.0 及以前的开始菜单入口；新的 .lnk 由 neu-v6-free.exe uninstall 删

@@ -85,12 +85,26 @@ func install(o installOpts) int {
 		secret = hex.EncodeToString(b)
 	}
 
-	// 先停掉自己的旧版（本地助手、sing-box、App）；之后端口仍被占用，说明别的代理软件还在跑
+	// 桌面版由助手检测内核冲突。即使其他代理仍在运行，用户也需要先打开面板导入订阅。
 	stopInstalled(p)
 	time.Sleep(time.Second)
-	if busy := busyPorts(listenPorts(cfg)); busy != "" {
-		say("安装失败：端口被占用（%s）。先退出 v2rayN、Clash、FlClash 等其他代理软件（包括它们的 TUN 模式），再运行一次。", busy)
-		return 1
+	if starter {
+		port := o.port
+		if port == 0 {
+			port = 9091
+			if keep {
+				port = helperPort(p)
+			}
+		}
+		if busy := busyPorts([]int{port}); busy != "" {
+			say("安装失败：本地助手端口被占用（%s）。请先关闭占用程序。", busy)
+			return 1
+		}
+	} else if !exists(appExe(p)) {
+		if busy := busyPorts(listenPorts(cfg)); busy != "" {
+			say("安装失败：端口被占用（%s）。请先关闭占用程序。", busy)
+			return 1
+		}
 	}
 	preflightWarnings()
 
@@ -178,6 +192,10 @@ func install(o installOpts) int {
 	for i := 0; i < 60 && !(h != nil && h["tun"] == true); i++ {
 		time.Sleep(time.Second)
 		h = health(port)
+		if desktop && h["conflict"] != nil {
+			say("安装完成。检测到其他代理，请在面板导入订阅后重新检测。")
+			return 0
+		}
 		if h["safe_mode"] != nil {
 			break
 		}
@@ -206,7 +224,7 @@ func install(o installOpts) int {
 		if h == nil || h["tun"] != true {
 			reason = "装上后 sing-box 没起来（或者 TUN 网卡没打开）"
 		}
-		if desktop && health(port)["waiting_for_app"] == true {
+		if latest := health(port); desktop && (latest["waiting_for_app"] == true || latest["conflict"] != nil) {
 			return 0
 		}
 		pauseHelper(port, installedSecret, reason)

@@ -9,8 +9,10 @@ cd "$PKG" || exit 1
 (umask 077 && touch "$LOG" && chmod 600 "$LOG") || exit 1
 ./neu-v6-free install --from "$PKG" --user "$CONSOLE_USER" > "$LOG" 2>&1
 code=$?
-if [ $code -eq 0 ]; then
+# 助手返回 2 表示文件和服务已安装，内核因网络自检进入暂停。由面板显示原因。
+if [ "$code" -eq 0 ] || [ "$code" -eq 2 ]; then
   rm -rf "$PKG"  # 已经装进系统，安装用的副本（含 sing-box）不用留着
+  exit 0
 else
   reason=$(grep -v '^[[:space:]]*$' "$LOG" | grep -v '^sing-box：' | tail -5 | sed 's/\\/\\\\/g; s/"/\\"/g')
   if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != root ]; then

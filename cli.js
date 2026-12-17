@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 命令行生成器。用法：
 //   node cli.js -c config.yaml [-c more.yaml ...] [-p mac,windows,android,ios] [-o out] [--sub-file sub.yaml] [--no-tun]
-//   node cli.js --package [-o dist]   发布包：起步配置（模式一、没有节点、面板密钥安装时随机生成）+ 安装脚本；
+//   node cli.js --package [-o dist] [--rules-from 已有规则目录]   发布包：起步配置（模式一、没有节点、面板密钥安装时随机生成）+ 安装脚本；
 //                                     出 zip（自动更新用）、mac 的 .pkg 和 windows 的 setup.exe（自带 sing-box）、SHA256SUMS
 // 多个 -c 依次合并（后面的覆盖前面的同名项），方便把「可以入库的设置」和「含密钥的设置」分开放。
 // 输出 <out>/<平台>/config.json；mac/windows 另带 panel/（面板）和 rules/（本地规则集与「我的规则」空文件），
@@ -18,7 +18,7 @@ import { PLATFORMS, build, rsTag, ruleSetRefs, ruleSetUrl, DEFAULTS, CHINA_MAX_R
 import { CHINA_MAX_SOURCES, convertChinaMax } from "./lib/china-max.js";
 
 // 面板在浏览器里生成配置要用的模块，随面板一起装（panel/lib/）
-const PANEL_LIB = ["js-yaml.mjs", "groups.js", "convert.js", "subscription.js", "build.js", "import.js"];
+const PANEL_LIB = ["js-yaml.mjs", "groups.js", "convert.js", "subscription.js", "build.js", "import.js", "profile.js"];
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
@@ -33,11 +33,14 @@ function parseArgs(argv) {
     else if (k === "-p" || k === "--platform") { const p = v(); a.platforms = p === "all" ? PLATFORMS : p.split(","); }
     else if (k === "-o" || k === "--out") a.out = v();
     else if (k === "--sub-file") a.subFile = v();
+    else if (k === "--rules-from") a.rulesFrom = path.resolve(v());
     else if (k === "--no-tun") a.tun = false;
     else if (k === "--package") { a.package = true; a.platforms = ["mac", "windows"]; }
     else if (k === "-h" || k === "--help") { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 5).join("\n")); process.exit(0); }
     else throw new Error(`未知参数 ${k}`);
   }
+  if (a.package && (a.configs.length || a.subFile || !a.tun || a.platforms.join() !== "mac,windows"))
+    throw new Error("发布包必须使用两平台默认配置，不能包含个人设置或订阅");
   if (!a.configs.length && !a.package) a.configs.push("config.yaml");
   return a;
 }
@@ -76,6 +79,16 @@ async function downloadRuleSets(base, dest, settings, out) {
 async function main() {
   const a = parseArgs(process.argv.slice(2));
   const settings = {};
+  if (a.package && fs.existsSync(a.out) && fs.readdirSync(a.out).some((n) => ![".cache", ".DS_Store"].includes(n))) {
+    throw new Error("发布目录非空，请用 -o 指定新的目录（可保留 .cache）");
+  }
+  // 离线构建使用同一份规则快照及其对应源码，缺文件直接停止。
+  if (a.rulesFrom) {
+    const binary = path.join(a.rulesFrom, "china-max-no-ip.srs");
+    const sources = path.join(a.rulesFrom, "china-max-no-ip-sources.zip");
+    execFileSync("unzip", ["-tq", sources]);
+    chinaMaxBuild = Promise.resolve({ binary, sources });
+  }
   for (const c of a.configs) Object.assign(settings, yaml.load(fs.readFileSync(c, "utf8")) || {});
   if (!a.tun) settings.tun = false;
   // 发布包：面板密钥留占位符，第一次安装时换成随机的（neu-v6-free install）
@@ -93,7 +106,7 @@ async function main() {
   const { subscription_url, nodes, ...rest } = settings;
   if (a.package) delete rest.clash_api_secret; // 面板生成配置时总用安装后的密钥
   const profile = {
-    version: 1, settings: rest, nodes: nodes || [], pending: false,
+    version: 2, rev: 0, generated_with: VERSION, settings: rest, nodes: nodes || [], pending: false,
     subscriptions: subProxies ? [{ id: "cli", name: "订阅", url: subscription_url || "", enabled: true, group: false, exclude: "",
       format: "Clash", proxies: subProxies, updated: new Date().toISOString() }] : [],
   };
@@ -118,7 +131,15 @@ async function main() {
       fs.chmodSync(pf, 0o600);
     }
     if (platform === "mac" || platform === "windows") {
-      await downloadRuleSets(settings.rule_set_base || DEFAULTS.rule_set_base, path.join(dir, "rules"), settings, a.out);
+      if (a.rulesFrom) {
+        const dest = path.join(dir, "rules");
+        fs.mkdirSync(dest, { recursive: true });
+        for (const file of [...ruleSetRefs(platform, settings).map((r) => rsTag(r) + ".srs"), "china-max-no-ip-sources.zip"]) {
+          const src = path.join(a.rulesFrom, file);
+          if (!fs.statSync(src).size) throw new Error("规则文件为空 " + file);
+          fs.copyFileSync(src, path.join(dest, file));
+        }
+      } else await downloadRuleSets(settings.rule_set_base || DEFAULTS.rule_set_base, path.join(dir, "rules"), settings, a.out);
     }
     // 「我的规则」的空文件：安装 / 更新脚本只补缺的，不会覆盖已经加过的规则
     const userSets = config.route.rule_set.filter((r) => r.tag.startsWith("user-"));
@@ -313,12 +334,11 @@ function ciArtifact(artifact, out) {
 /**
  * Mac 的 App（mac/app/main.swift：窗口里是面板 + 菜单栏图标）。arm64 和 x86_64 各编一次合成通用二进制，
  * 图标由 make-icon.swift 现画。放进安装包目录：neu-v6-free install 和一键更新都从这里装到 /Applications。
- * 没有 swiftc（xcode-select --install）就跳过，安装后改用浏览器打开面板。
+ * 构建桌面安装包需要 swiftc（xcode-select --install）。
  */
 function macApp(dir, out) {
   try { execFileSync("swiftc", ["--version"], { stdio: "ignore" }); } catch {
-    console.error("提示：没有 swiftc（xcode-select --install），安装包里不带 App，装完用浏览器打开面板");
-    return;
+    throw new Error("构建 macOS 客户端需要 swiftc（xcode-select --install）");
   }
   const work = tmpDir(out, ".mac-app");
   const app = path.join(dir, APP_NAME, "Contents");
@@ -363,7 +383,7 @@ function macApp(dir, out) {
 /**
  * Windows 的 App（windows/app：窗口 + 托盘图标）在 GitHub Actions 上编译（.github/workflows/windows-app.yml）。
  * 打包时按当前提交下载那次编译的产物（要装 gh 并登录），放进安装包的 app 目录；也可以用环境变量 NEU_WINDOWS_APP
- * 指定已经编好的目录。拿不到就跳过，安装后改用浏览器打开面板。
+ * 指定已经编好的目录。
  */
 function winApp(dir, out) {
   let src = process.env.NEU_WINDOWS_APP;
@@ -375,7 +395,7 @@ function winApp(dir, out) {
       }
     } catch { /* 不是 git 仓库 */ }
     src = ciArtifact("neu-v6-free-windows-app", out);
-    if (!src) return console.error("提示：安装包里不带 Windows App");
+    if (!src) throw new Error("未找到当前提交的 Windows App，请检查 CI 产物或指定 NEU_WINDOWS_APP");
   }
   fs.cpSync(src, path.join(dir, "app"), { recursive: true });
   console.log(`Windows App：${src}`);
@@ -400,6 +420,8 @@ async function packageExtras(platform, dir, out) {
     fs.writeFileSync(path.join(dir, "卸载.command"), cmd("卸载（保留订阅、设置和我的规则）", "/usr/local/libexec/neu-v6-free/neu-v6-free uninstall"), { mode: 0o755 });
     macApp(dir, out);
   }
+  const app = platform === "mac" ? APP_NAME + "/Contents/MacOS/neu-v6-free" : "app/neu-v6-free.exe";
+  if (!fs.existsSync(path.join(dir, app))) throw new Error("发布包缺少桌面客户端 " + app);
   const base = `neu-v6-free-${VERSION}-${platform === "mac" ? "macos" : platform}`;
   fs.rmSync(path.join(out, `${base}.zip`), { force: true });
   // 1.1.x 的助手一键更新时只认带 helper.py / helper.ps1 的包：放一个过渡脚本，由它下载新版并运行安装程序（只放进 zip）
@@ -465,8 +487,7 @@ async function packageExtras(platform, dir, out) {
   if (platform === "windows") {
     // setup.exe：用 NSIS（brew install makensis）编译；自带 x64 和 ARM64 两个 sing-box
     try { execFileSync("makensis", ["-VERSION"], { stdio: "ignore" }); } catch {
-      console.error("提示：没有 makensis（brew install makensis），跳过 Windows 安装程序，只出 zip");
-      return;
+      throw new Error("生成 Windows 安装程序需要 makensis");
     }
     const stage = tmpDir(out, ".setup-windows");
     fs.cpSync(dir, stage, { recursive: true });

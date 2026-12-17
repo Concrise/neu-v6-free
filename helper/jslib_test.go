@@ -116,6 +116,16 @@ func TestSubscriptionUpdater(t *testing.T) {
 	if err != nil || len(names) != 1 || p["pending"] != true || getList(s, "proxies")[0].(map[string]any)["name"] != "新节点" || s["error"] != nil {
 		t.Fatalf("更新后应换上新节点并标记待应用：%v %v %v", names, err, s)
 	}
+	p["pending"] = false
+	if _, err := h.saveProfile(marshal(p)); err != nil {
+		t.Fatal(err)
+	}
+	names, err = h.updateSubs(now.Add(15 * time.Hour))
+	p, _ = h.readProfile()
+	s = getList(p, "subscriptions")[0].(map[string]any)
+	if err != nil || len(names) != 0 || p["pending"] != false || s["error"] != nil || s["updated"] != "2026-12-16T03:00:00.000Z" {
+		t.Fatal("重新下载相同节点不应触发重启", err, s["error"])
+	}
 }
 
 func TestProfileRevision(t *testing.T) {
@@ -133,5 +143,62 @@ func TestProfileRevision(t *testing.T) {
 	code, o := call(h, "PUT", "/profile", "", `{"rev":1}`)
 	if code != 409 || getStr(o, "error") == "" {
 		t.Fatal("接口应回 409", code)
+	}
+}
+
+func TestApplyRevision(t *testing.T) {
+	h := jsHelper(t)
+	if _, err := h.saveProfile([]byte(`{"pending":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	rev := float64(1)
+	req := applyRequest{rev: &rev, selections: obj{"group": "node"}}
+	if _, err := h.saveProfile([]byte(`{"rev":1,"pending":true,"nodes":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	out := obj{}
+	h.finishApply(req, out)
+	p, err := h.readProfile()
+	if err != nil || out["pending"] != true || p["pending"] != true || getNum(p, "rev") != 2 {
+		t.Fatal("应用时发生了新编辑，不能清除待应用状态", err)
+	}
+	src := t.TempDir()
+	if err = os.WriteFile(filepath.Join(src, "config.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.applyDirChecked(src, req); !errors.Is(err, errProfileConflict) {
+		t.Fatal("旧版本不能替换运行配置", err)
+	}
+	rev = 2
+	out = obj{}
+	h.finishApply(req, out)
+	p, err = h.readProfile()
+	if err != nil || out["rev"] != 3 || p["pending"] != false || getObj(p, "select_once")["group"] != "node" {
+		t.Fatal("当前版本应保存一次性选择并确认生效", err)
+	}
+	if _, err = h.saveProfile([]byte(`{"nodes":[]}`)); !errors.Is(err, errProfileConflict) {
+		t.Fatal("旧客户端不能覆盖非初始版本")
+	}
+}
+
+func TestPausedApplyGuard(t *testing.T) {
+	h := pausedDesktop(t)
+	if err := h.openAppSession(os.Getpid(), nil); err != nil {
+		t.Fatal(err)
+	}
+	s := h.app.Load()
+	defer h.closeAppSession(s)
+	if !h.idle() {
+		t.Fatal("暂停的桌面会话应保持空闲")
+	}
+	if _, err := h.recheck(); err == nil {
+		t.Fatal("重新检测不应解除暂停")
+	}
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "config.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.applyDirChecked(src, applyRequest{session: s}); err == nil || !strings.Contains(err.Error(), "保留待应用") || h.safeMode() == nil {
+		t.Fatal("暂停必须阻止自动应用", err)
 	}
 }

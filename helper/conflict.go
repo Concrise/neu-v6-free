@@ -116,6 +116,9 @@ func (h *Helper) recheck() (obj, error) {
 	if h.waitingForApp() {
 		return nil, bad("请先打开桌面 App")
 	}
+	if h.safeMode() != nil {
+		return nil, bad("已暂停，请手动启用")
+	}
 	if h.conflict.Load() == nil {
 		return obj{"ok": true, "conflict": nil}, nil
 	}
@@ -125,11 +128,14 @@ func (h *Helper) recheck() (obj, error) {
 	if c := h.conflict.Load(); c != nil {
 		return nil, bad("仍有冲突：%s", c.reason())
 	}
+	if s := h.app.Load(); s != nil {
+		go h.applyPendingSoon(s)
+	}
 	logf("冲突已解除，内核已启动")
 	return obj{"ok": true, "conflict": nil}, nil
 }
 
-// 内核不该运行：没打开 App，或有冲突。这时更新配置只换文件，不启动内核（安全模式下更新配置仍等于重新启用）
+// 未登记桌面会话、代理冲突、手动暂停和故障保护时，保存配置均不能接管网络。
 func (h *Helper) idle() bool {
-	return h.waitingForApp() || h.conflict.Load() != nil
+	return h.waitingForApp() || h.conflict.Load() != nil || h.safeMode() != nil
 }
